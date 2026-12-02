@@ -1,10 +1,12 @@
-/* On top of tilt-table.css: the same card, HUD and stamps, laid out for a phone held sideways. */
-.hud { padding-top: max(.3rem, env(safe-area-inset-top)); padding-bottom: .25rem; padding-left: max(1rem, env(safe-area-inset-left)); padding-right: max(1rem, env(safe-area-inset-right)); }
-.banner { top: calc(max(.3rem, env(safe-area-inset-top)) + 2rem); }
-.bar { justify-content: center; gap: 1rem; padding-bottom: max(.4rem, env(safe-area-inset-bottom)); }
-.card { max-height: 92vh; overflow: auto; }
-.turn { display: none; }
-@media (orientation: portrait) and (pointer: coarse) {
-  .turn { display: grid; place-items: center; position: fixed; z-index: 4; inset: 0; background: rgba(20, 30, 18, .85); color: #ece6d6; font-size: 1.4rem; text-transform: uppercase; letter-spacing: .12em; text-align: center; padding: 2rem; }
-}
+/* On top of tilt-table.css and stack-em-up.css (portrait, "turn upright" in landscape): the same card, HUD and stamps. */
+.bar { justify-content: center; gap: .8rem; }
 .pop.long { font-size: 1.3rem; }
+button.wide { display: block; width: 100%; margin-top: 1rem; padding: .6rem; font-size: 1rem; }
+#real { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); top: calc(max(.4rem, env(safe-area-inset-top)) + 4.4rem); margin: 0; padding: .45rem 1rem; font-size: .85rem; white-space: nowrap; }
+#real:active { transform: translate(calc(-50% + 2px), 2px); }
+.coach { position: fixed; z-index: 2; left: 50%; top: calc(max(.6rem, env(safe-area-inset-top)) + 7rem); transform: translateX(-50%); margin: 0; padding: .5rem .8rem; list-style: none; background: rgba(236, 230, 214, .92); border: 2px solid #2b2418; box-shadow: 3px 3px 0 #2b2418; pointer-events: none; white-space: nowrap; font-size: .9rem; }
+.coach li { padding: .15rem 0 .15rem 1.5rem; position: relative; }
+.coach li::before { content: "○"; position: absolute; left: 0; color: #c8372d; font-weight: 700; }
+.coach li.ok { color: #2f6b3a; }
+.coach li.ok::before { content: "✓"; color: #2f6b3a; }
+.count.msg { align-items: start; padding-top: 20vh; }
