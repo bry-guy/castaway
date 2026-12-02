@@ -3,10 +3,12 @@
 // the beach, looking out to sea at a board hanging in front of you on two ropes, a ball on it and a hole near
 // each end. The ropes run down to your hands: each thumb holds one rope's grip at the bottom of the screen, and
 // pulling a grip down raises that end of the board; let go and that rope goes slack and its end drops. The phone
-// is your balance: hold it still and level. Gusts and wobble lean you over (the whole view tilts), rolling the
+// is your balance: hold it still and level. Wind and wobble lean you over (the whole view tilts), rolling the
 // phone counters it, and too far a lean is a fall off the beam. Every lean drags the ropes (your hands move with
 // you) and tips the board, and a jerky phone jostles the ball. Ball in a hole, or a fall, ends the run. Every
-// 30 s a new stage makes the ropes touchier, the lean drag stronger and the wind gustier.
+// 30 s a new stage makes the ropes touchier, the lean drag stronger and the wind gustier. The wind comes from a
+// seeded timeline indexed by run time, so everyone on the same seed gets the same gusts; a flag on the beach and
+// streaks in the air show it a moment before it pushes.
 const DEG = Math.PI / 180;
 const BOARD_L = 1.0, HOLE_IN = 0.4, HOLE_W = 0.065; // the board (m); each hole from HOLE_IN to HOLE_IN + HOLE_W from its middle
 const BALL_R = 0.03;
@@ -26,20 +28,69 @@ const FALL_LEAN = 20 * DEG;    // past this you fall off the beam
 const JOLT_MIN = 0.6, JOLT = 0.12; // phone roll faster than this (rad/s) jostles the ball: m/s² per rad/s over it
 const MAX_TILT = 30 * DEG, DEAD = 0.5 * DEG; // phone roll used, and ignored jitter
 const STAGE_S = 30;
-// Stage 1's coupling (m of rope per radian of lean), gust strength (1/s²) and seconds between gusts; each stage
-// adds to rope sensitivity (thumb → height), coupling and gusts.
-const K0 = 0.15, GUST0 = 0.12, GUST_EVERY = 3;
+// Stage 1's coupling (m of rope per radian of lean); each stage adds to rope sensitivity (thumb → height) and coupling.
+const K0 = 0.15;
+// Wind, in units where 1 is a big gust's typical peak; + blows right. Mild gusts come every few seconds either way;
+// big ones never before BIG_AFTER s, then at most one per BIG_EVERY s window, likelier and stronger each stage.
+const WIND_SEED = 1;                    // the real run's seed unless ?seed= (a scored game would store one per game)
+const MILD = 0.3, MILD_EVERY = 3.5;     // mild gusts' peak (×0.6–1) and mean seconds apart, stage 1
+const BIG = 1.0, BIG_AFTER = 45, BIG_EVERY = 20, BIG_CHANCE = 0.4; // big gusts: peak (×0.85–1.15), and their chance per BIG_EVERY s window in stage 2
+const BIG_RISE = 1.6;                   // seconds a big gust takes to build (and to die away)
+const WIND_STAGES = 6;                  // the wind stops getting worse after this stage
+const WIND_LEAN = 0.32;                 // how hard the wind pushes your lean (1/s² per unit)
+const WIND_BALL = 0.07, BALL_LAG = 0.7; // its push on the ball (m/s² per unit), built up over BALL_LAG s: the ball is heavy
+const WARN = 0.6;                       // the flag and streaks show the wind this many seconds early
 const DEBUG = location.search.includes("debug");
 
 // <physics> (pure: no page state; a self-check can evaluate this part alone)
 const stageOf = (t) => 1 + Math.floor(t / STAGE_S);
 function tuning(stage) {
   const n = stage - 1;
-  return { sens: 1 + 0.15 * n, k: K0 * (1 + 0.25 * n), gust: GUST0 * (1 + 0.35 * n), every: GUST_EVERY / (1 + 0.15 * n) };
+  return { sens: 1 + 0.15 * n, k: K0 * (1 + 0.25 * n) };
 }
-function newState(rand) {
-  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: (rand() < 0.5 ? -1 : 1) * LEAN0, leanV: 0, gust: 0, gustTo: 0, gustIn: 1, t: 0, w: rand() * 6 };
+function mulberry32(a) {
+  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+// The wind timeline: gusts { t0, rise, hold, fall, a (signed peak) }, sorted by start. Practice stays at stage 2's
+// wind at most. Every window draws the same number of randoms, so a tweak to one stage doesn't reshuffle the rest.
+const WIND_END = 1800; // shortcut: calm after 30 min of run time; generate lazily if anyone gets that far
+function makeWind(seed, practice) {
+  const ev = [], st = (t) => Math.min(practice ? 2 : WIND_STAGES, stageOf(t)) - 1, mild = mulberry32(seed), big = mulberry32(seed ^ 0x5bd1e995);
+  for (let t = 1 + 2 * mild(); t < WIND_END;) {
+    const n = st(t), len = 1.6 + 2 * mild(), dir = mild() < 0.5 ? -1 : 1, a = MILD * (0.6 + 0.4 * mild()) * (1 + 0.2 * n);
+    ev.push({ t0: t, rise: len / 2, hold: 0, fall: len / 2, a: dir * a });
+    t += MILD_EVERY / (1 + 0.15 * n) * (0.6 + 0.8 * mild());
+  }
+  for (let t = BIG_AFTER; t < WIND_END; t += BIG_EVERY) {
+    const n = st(t), roll = big(), at = t + big() * (BIG_EVERY - 2 * BIG_RISE - 2), dir = big() < 0.5 ? -1 : 1, k = 0.85 + 0.3 * big(), hold = 1 + big();
+    if (roll < Math.min(0.8, BIG_CHANCE + 0.15 * (n - 1))) ev.push({ t0: at, rise: BIG_RISE, hold, fall: BIG_RISE, a: dir * BIG * k * (1 + 0.1 * (n - 1)), big: true });
+  }
+  return ev.sort((a, b) => a.t0 - b.t0);
+}
+const smooth = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+function windAt(ev, t) { // the gusts overlapping t, each eased in and out
+  let lo = 0, hi = ev.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (ev[m].t0 < t - 8) lo = m + 1; else hi = m; } // no gust lasts 8 s
+  let w = 0;
+  for (let i = lo; i < ev.length && ev[i].t0 <= t; i++) {
+    const e = ev[i], u = t - e.t0;
+    w += e.a * Math.min(smooth(u / e.rise), smooth((e.rise + e.hold + e.fall - u) / e.fall));
+  }
+  return w;
+}
+function newState(seed, practice) {
+  const r = mulberry32(seed + 1);
+  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: (r() < 0.5 ? -1 : 1) * LEAN0, leanV: 0, t: 0, w: r() * 6, wind: makeWind(seed, practice), wb: 0 };
+}
+// The phone's roll in the screen plane, + right side down: the direction of gravity across the screen, from
+// deviceorientation's beta and gamma. Up in the phone's frame is (−sin γ cos β, sin β, cos γ cos β) whatever alpha
+// is, so turning about the vertical changes nothing; near flat it has no direction (null). tipBack: how far the
+// screen leans back from upright (rad).
+function screenRoll(beta, gamma) {
+  const x = Math.sin(gamma) * Math.cos(beta), y = Math.sin(beta);
+  return Math.hypot(x, y) < 0.3 ? null : Math.atan2(x, y);
+}
+const tipBack = (beta, gamma) => Math.asin(Math.max(-1, Math.min(1, Math.cos(gamma) * Math.cos(beta))));
 // A held rope's end height for a pull (0..1, the grip from its top to its bottom), and the inverse.
 const ropeTarget = (p, sens) => Math.max(0, Math.min(RANGE, RANGE / 2 + sens * (p - 0.5) * RANGE));
 const pullFor = (h, sens) => 0.5 + (h - RANGE / 2) / (sens * RANGE);
@@ -50,19 +101,19 @@ function tilt(s, k) { const e = ends(s, k); return Math.max(-MAX_BOARD, Math.min
 // One step. inp: { pL, pR (pull 0..1, or null when that thumb is off), phi (the phone's roll from level, + is right
 // side down), phiV (how fast it's rolling, rad/s) }. Returns "ball", "ropes" (both let go: the board drops) or
 // "beam" when the run is over, else null.
-function physics(s, inp, dt, stage, rand) {
+function physics(s, inp, dt, stage) {
   const tu = tuning(stage);
   for (const [h, p] of [["hL", inp.pL], ["hR", inp.pR]]) {
     if (p == null) s[h] = Math.max(SLACK_H, s[h] - SLACK_V * dt);
     else s[h] += (ropeTarget(p, tu.sens) - s[h]) * (1 - Math.exp(-ROPE_RESP * dt));
   }
-  if ((s.gustIn -= dt) <= 0) { s.gustTo = (rand() * 2 - 1) * tu.gust; s.gustIn = tu.every * (0.5 + rand()); }
-  s.gust += (s.gustTo - s.gust) * (1 - Math.exp(-2 * dt));
+  const wind = windAt(s.wind, s.t);
+  s.wb += (wind - s.wb) * (1 - Math.exp(-dt / BALL_LAG));
   const wobble = WOBBLE * (Math.sin(1.3 * s.t + s.w) + 0.7 * Math.sin(2.9 * s.t + 2 * s.w));
-  s.leanV += (INSTAB * Math.sin(s.lean) - LEAN_DAMP * s.leanV + CTRL * inp.phi + s.gust + wobble) * dt;
+  s.leanV += (INSTAB * Math.sin(s.lean) - LEAN_DAMP * s.leanV + CTRL * inp.phi + WIND_LEAN * wind + wobble) * dt;
   s.lean += s.leanV * dt;
   const jolt = Math.max(0, Math.abs(inp.phiV || 0) - JOLT_MIN) * Math.sign(inp.phiV || 0);
-  s.v += (BALL_G * Math.sin(tilt(s, tu.k)) - ROLL * s.v + JOLT * jolt) * dt;
+  s.v += (BALL_G * Math.sin(tilt(s, tu.k)) - ROLL * s.v + JOLT * jolt + WIND_BALL * s.wb) * dt;
   s.x += s.v * dt;
   s.t += dt;
   if (Math.abs(s.x) > HOLE_IN + BALL_R / 2) return "ball";
@@ -91,18 +142,13 @@ addEventListener("resize", resize);
 const sx = (x) => W / 2 + x * scale, sy = (y) => L.board - (y - RANGE / 2) * scale;
 
 // ---- tilt: the phone's roll in the screen plane (held upright), from deviceorientation, relative to a calibrated
-// "level" (as in Stack 'Em Up). Gravity in the phone's frame is (sin γ cos β, −sin β); near flat it has no
-// direction, so keep the last.
+// "level" (as in Stack 'Em Up), via screenRoll above; near flat it keeps the last.
 let raw = null, cal = 0, fake = null, sensed = false;
 addEventListener("deviceorientation", (e) => {
   if (e.beta == null || e.gamma == null) return;
   raw = { b: e.beta * DEG, g: e.gamma * DEG }; sensed = true;
 });
-function roll() {
-  if (!raw) return null;
-  const x = Math.sin(raw.g) * Math.cos(raw.b), y = Math.sin(raw.b);
-  return Math.hypot(x, y) < 0.3 ? null : Math.atan2(x, y);
-}
+const roll = () => (raw ? screenRoll(raw.b, raw.g) : null);
 function level() { const r = roll(); if (r != null) cal = r; }
 function readPhi(prev) {
   if (fake != null) return fake;
@@ -135,22 +181,24 @@ const input = () => ({ pL: thumbs.L ? pullAt(thumbs.L.y) : null, pR: thumbs.R ? 
 
 // ---- game state ----
 // phase: intro, menu, practice, countdown, run, over (falling, before the card), done.
-let s = newState(Math.random), phase = "intro", phi = 0, phiV = 0, stage = 1, cause = null, overFor = 0, ballFall = null;
+const SEED = (+new URLSearchParams(location.search).get("seed") >>> 0) || WIND_SEED;
+let s = newState(SEED, false), phase = "intro", phi = 0, phiV = 0, stage = 1, cause = null, overFor = 0, ballFall = null;
 const BEST_KEY = "hold-the-line-best";
 const best = () => +localStorage.getItem(BEST_KEY) || 0;
 function fmt(ms) { const t = Math.max(0, ms) / 1000; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; }
 function pop(text) { const el = $("pop"); el.textContent = text; el.classList.toggle("long", text.length > 12); el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
-function reset() { s = newState(Math.random); stage = 1; cause = null; ballFall = null; overFor = 0; $("stage").textContent = 1; }
+// practice gets a fresh random wind each time, so nobody learns the real run's by heart
+function reset(practice) { s = newState(practice ? (Math.random() * 2 ** 32) >>> 0 : SEED, practice); stage = 1; cause = null; ballFall = null; overFor = 0; $("stage").textContent = 1; }
 function hud() { $("time").textContent = fmt(s.t * 1000); $("best").textContent = best() ? fmt(best()) : "–"; }
 const show = (id, on) => $(id).classList.toggle("hidden", !on);
-function menu() { phase = "menu"; reset(); hud(); show("practicing", false); show("real", false); show("coach", false); show("menu", true); }
+function menu() { phase = "menu"; reset(true); hud(); show("practicing", false); show("real", false); show("coach", false); show("menu", true); }
 function startPractice() {
-  show("menu", false); show("done", false); reset(); hud(); level(); phase = "practice";
+  show("menu", false); show("done", false); reset(true); hud(); level(); phase = "practice";
   show("practicing", true); show("real", true); show("coach", true); pop("Practice");
 }
 function startRun() {
   show("menu", false); show("done", false); show("practicing", false); show("real", false); show("coach", true);
-  phase = "countdown"; reset(); hud();
+  phase = "countdown"; reset(false); hud();
   const el = $("count"); el.classList.add("msg"); show("count", true); el.textContent = "Hold still";
   setTimeout(() => { // calibrate on the steady phone, then 3-2-1
     level(); el.classList.remove("msg");
@@ -159,7 +207,7 @@ function startRun() {
       n--;
       if (n > 0) { el.textContent = n; return; }
       clearInterval(tick); show("count", false); show("coach", false);
-      reset(); phase = "run"; pop("Go!");
+      reset(false); phase = "run"; pop("Go!");
     }, 800);
   }, 1400);
 }
@@ -171,7 +219,7 @@ function over(why) { // the ball falls or you do; in a run the card follows, in 
   pop(why === "beam" ? "Fell off! Back on" : "Dropped! New ball");
   setTimeout(() => {
     if (phase !== "practice") return;
-    if (why === "beam") { s.lean = 0; s.leanV = 0; s.gust = s.gustTo = 0; } else { s.x = 0; s.v = 0; }
+    if (why === "beam") { s.lean = 0; s.leanV = 0; } else { s.x = 0; s.v = 0; }
     cause = null; ballFall = null;
   }, 900);
 }
@@ -189,7 +237,7 @@ function finish() {
 // ---- the game step (fixed 240 Hz) ----
 function step(dt) {
   if ((phase === "practice" && !cause) || phase === "run") {
-    const why = physics(s, input(), dt, phase === "run" ? stageOf(s.t) : 1, Math.random);
+    const why = physics(s, input(), dt, phase === "run" ? stageOf(s.t) : 1);
     if (phase === "run" && stageOf(s.t) !== stage) {
       stage = stageOf(s.t); $("stage").textContent = stage; pop(`Stage ${stage}: hands down the rope`); navigator.vibrate?.(20);
     }
@@ -305,25 +353,56 @@ function drawRopes(f) { // each board end down to its grip, then on down to your
   ctx.fillStyle = "rgba(236,230,214,.5)"; // the pull range: up = slack-ish, down = pulled
   for (const gx of [L.grip.l, L.grip.r]) { ctx.fillRect(gx + 24, L.grip.top, 2, L.grip.bot - L.grip.top); ctx.fillRect(gx + 20, L.grip.bot, 10, 2); ctx.fillRect(gx + 20, L.grip.top, 10, 2); }
 }
+// ---- the wind you can see, WARN s ahead of its push: a flag on the beach and streaks drifting through the air ----
+function drawFlag(w, t) { // limp in a calm, flapping, then stretched out downwind in a big gust
+  const x = W * 0.6, base = H * 0.6, top = H * 0.455, len = W * 0.12, hgt = H * 0.03, ext = Math.min(1, Math.abs(w) / 0.9), dir = w < 0 ? -1 : 1;
+  ctx.fillStyle = "rgba(90,70,40,.3)"; ctx.beginPath(); ctx.ellipse(x - 4, base + 2, 7, 2, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(x, base); ctx.lineTo(x, top - 3); ctx.stroke();
+  const ang = (0.08 + 0.92 * Math.sqrt(ext)) * 1.45, ux = dir * Math.sin(ang), uy = Math.cos(ang); // along the cloth, from straight down to straight out
+  const amp = hgt * (0.06 + 0.22 * ext), k = 9 + 4 * ext, wv = 3 + 9 * ext, N = 12, pt = (i, edge) => {
+    const u = i / N, off = amp * u * Math.sin(k * u - wv * t); // ripples run out to the free end
+    return { x: x + ux * len * u - uy * off * dir, y: top + edge * hgt + uy * len * u * 0.9 + ux * off * dir };
+  };
+  ctx.fillStyle = "#c8372d"; ctx.lineWidth = 1.5; ctx.beginPath();
+  for (let i = 0; i <= N; i++) { const p = pt(i, 0); ctx.lineTo(p.x, p.y); }
+  for (let i = N; i >= 0; i--) { const p = pt(i, 1 - 0.25 * i / N); ctx.lineTo(p.x, p.y); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+const streaks = Array.from({ length: 48 }, (_, i) => ({ x: ((i * 0.618) % 1), y: ((i * 0.377) % 1), len: 0.5 + ((i * 0.71) % 0.5), sp: 0.7 + ((i * 0.53) % 0.6) }));
+function drawStreaks(w, dt) { // more, longer and faster with the wind; none in a calm
+  const a = Math.abs(w), dir = w < 0 ? -1 : 1, n = Math.round(streaks.length * Math.min(1, Math.max(0, a - 0.06) / 0.9));
+  ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1.5; ctx.lineCap = "round";
+  streaks.forEach((p, i) => {
+    p.x = (p.x + dir * p.sp * (0.15 + 0.9 * a) * dt + 1.2) % 1.2 - 0.1;
+    if (i >= n) return;
+    const X = p.x * W, Y = H * (0.06 + 0.6 * p.y) + Math.sin(p.x * 9 + i) * 4, l = p.len * (15 + 55 * a);
+    ctx.globalAlpha = Math.min(1, 0.3 + a) * Math.sin(Math.PI * Math.min(1, Math.max(0, (p.x + 0.1) / 1.2)));
+    ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X - dir * l, Y); ctx.stroke();
+  });
+  ctx.globalAlpha = 1;
+}
+let frameDt = 0;
 function draw() {
-  const b = beach(), t = performance.now() / 1000, f = boardFrame();
+  const b = beach(), t = performance.now() / 1000, f = boardFrame(), seen = windAt(s.wind, s.t + WARN);
   ctx.save(); ctx.translate(L.pivot.x, L.pivot.y); ctx.rotate(-s.lean); ctx.translate(-L.pivot.x, -L.pivot.y);
   ctx.drawImage(b.c, L.pivot.x - b.R, L.pivot.y - b.R, 2 * b.R, 2 * b.R);
-  waves(t); drawBoard(f); drawBall(f);
+  waves(t); drawFlag(seen, t); drawBoard(f); drawBall(f);
   ctx.restore();
+  drawStreaks(seen, frameDt);
   drawRopes(f);
 }
 
 // ---- coaching: both grips held, the phone still and level ----
-function coach() {
-  const held = thumbs.L && thumbs.R, still = Math.abs(phi) < 3 * DEG && Math.abs(phiV) < 0.25;
+function coach() { // upright too: tipped back, turning the phone about its long axis would roll it against gravity
+  const upright = fake != null || !raw || Math.abs(tipBack(raw.b, raw.g)) < 30 * DEG;
+  const held = thumbs.L && thumbs.R, still = upright && Math.abs(phi) < 3 * DEG && Math.abs(phiV) < 0.25;
   $("coach-ropes").classList.toggle("ok", !!held); $("coach-still").classList.toggle("ok", still);
 }
 
 let last = performance.now(), acc = 0;
 const STEP = 1 / 240;
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now; acc += dt;
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; acc += dt; frameDt = dt;
   const prev = phi; phi = readPhi(phi);
   if (dt > 0) phiV += ((phi - prev) / dt - phiV) * (1 - Math.exp(-dt / 0.08));
   while (acc >= STEP) { step(STEP); acc -= STEP; }
@@ -361,7 +440,8 @@ if (DEBUG) { // desktop testing: arrows tilt the phone a degree at a time; the m
     const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (d) fake = clamp((fake ?? 0) + d * DEG, -MAX_TILT, MAX_TILT);
   });
-  window.__htl = { state: () => ({ phase, stage, cause, ...s, lean: s.lean / DEG, phi: phi / DEG }), tilt: (deg) => { fake = deg == null ? null : deg * DEG; },
+  window.__htl = { state: () => ({ phase, stage, cause, ...s, wind: windAt(s.wind, s.t), seed: SEED, lean: s.lean / DEG, phi: phi / DEG }),
+    seek: (t) => { s.t = t; }, // jump the run clock (the wind follows it) tilt: (deg) => { fake = deg == null ? null : deg * DEG; },
     hold: (side, pull) => { thumbs[side] = pull == null ? null : { id: side, y: L.grip.top + pull * (L.grip.bot - L.grip.top) }; }, lean: (deg) => { s.lean = deg * DEG; } };
 }
 resize(); hud(); requestAnimationFrame(frame);
