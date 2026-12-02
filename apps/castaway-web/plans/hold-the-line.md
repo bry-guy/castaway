@@ -32,14 +32,17 @@ long as they could. This is a client-only prototype to find out whether it's fun
 - Ball: rolls along the board under a slowed gravity·sin(tilt) with mild rolling friction, so it coasts and
   overshoots a late correction. Past the inner edge of either hole it drops through: run over ("Ball dropped").
   There are no end rails.
-- Balance (the phone): your lean is a weakly unstable inverted pendulum pushed by the wind and a steady wobble.
-  The phone's roll in the screen plane pushes the lean back: the direction of gravity across the screen,
-  atan2(gx, gy), from `deviceorientation`'s beta and gamma, relative to a calibrated level (the same maths as Stack
-  'Em Up). It ignores turning the phone about the vertical and pitching it 60–110° (self-checked), but a phone
-  tipped back from upright and turned about its own long axis really does roll against gravity (20° back, 15°
-  turned reads 5.4°), so the coaching asks for the phone upright. A phone held still and level only needs small corrections; held dead still with none, you
-  fall within about 5–15 s. Your lean tilts the whole view (sky, sea and board sway together, as if your head
-  moved); past 20° you fall off the beam: run over. A level bubble shows the phone's roll (its edge is 10° off).
+- Balance (the phone): your lean follows the phone directly, with no spin: lean = 2.5 × the phone's roll + the
+  wind's push on your body, lightly smoothed (80 ms). Hold the phone still and you stay put; rotate it 4° and the
+  view leans 10°. Your lean tilts the whole view (sky, sea and board sway together, as if your head moved); past
+  20° you fall off the beam: run over. A level bubble shows the phone's roll (its edge is 10° off).
+- Roll reading: rotation about the screen normal only. The gyro's rate about it (`devicemotion`
+  `rotationRate.alpha`) is integrated and pulled toward the gravity roll (the direction of gravity across the
+  screen, from `deviceorientation`'s beta and gamma, as in Stack 'Em Up) over 2 s to cancel drift. A quick turn
+  about the phone's long axis with it tipped back 30° reads 1.8° instead of gravity's 8.5° (a held one leaks in
+  over a couple of seconds). With no gyro readings, or with `?tilt=gravity` to compare, it uses the gravity roll
+  alone, which ignores turning about the vertical and pitching 60–110° but not turning about the long axis when
+  tipped back. Relative to a calibrated level either way.
 - Coupling: your hands move with you, so leaning right raises the left end and lowers the right end (15 cm per
   radian of lean in stage 1): rolling the phone to balance tips the board, and the thumbs compensate.
 - Jostle: rolling the phone faster than about 35°/s pushes the ball along the board, so jerky moves cost you.
@@ -48,41 +51,46 @@ long as they could. This is a client-only prototype to find out whether it's fun
   scored game, each game row should store its own seed and serve it to the page. Practice gets a random seed
   each time so nobody learns the real run's wind by heart. Mild gusts every few seconds either way; big gusts
   never in the first 45 s, then at most one per 20 s window, likelier and stronger each stage (capped at stage 6;
-  practice stays at stage 2's wind). Every gust eases in and out. The same wind pushes your lean and the ball;
-  the ball is heavy, so its push builds up over 0.7 s and a big gust from calm takes about 1.6 s to move it 1 cm.
+  practice stays at stage 2's wind). Every gust eases in and out. The same wind pushes your body over (22° of lean
+  per unit of wind once built up, through a damped sway that takes about half a second to build and fade, with no
+  runaway) and pushes the ball, which is heavy: its push builds up over 0.7 s, so a big gust from calm takes about
+  1.6 s to move it 1 cm. Holding still is safe in a calm and mild gusts lean you a few degrees, but a big gust
+  needs a deliberate counter-rotation of the phone.
   You can see it coming: a red flag on a pole on the beach hangs limp in a calm, flaps, and stretches out downwind
   in a big gust, and white streaks drift across the screen (more, longer and faster with the wind). Both show the
   wind 0.6 s before it pushes.
 - Stages: every 30 s a new stage ("Stage 2: hands down the rope") raises rope sensitivity (+15%) and coupling
   (+25%) per stage, and the wind gets gustier. The HUD shows time (tenths), stage and best time.
+- Start gate, in practice and the real run and after every practice respawn: the ball sits locked in the board's
+  middle between two red chocks until both ropes are held ("Grab both ropes"); nothing ends it while waiting. Once
+  both are held, 3 s to find level: a dashed line fixed across the screen marks true level (line the horizon up
+  with it), with "Keep it level" and a shrinking bar. Letting go of a rope goes back to waiting. No wind during the
+  gate. Then the line fades, the chocks drop away, the ball is released ("Go!") and the clock and the wind start.
 - Flow: Let's go (asks iOS for motion access; calibrates level) → a choice of Practice or Start the real run.
-  - Practice: untimed and never over. A dropped ball comes back in the middle, a fall puts you back upright, and
-    letting go of both ropes just lets the board hang low. A coaching box ticks off "Hold both ropes with your
-    thumbs" and "Hold the phone upright, still and level" (tipped back under 30°, within 3° of level and barely
-    moving); a "Start the real run"
-    button sits under the Practice banner. The Level button recalibrates any time.
-  - Real run: "Hold still" (calibrates), 3-2-1 with the same coaching showing, then the timed run; the end card
-    shows time, cause, stage and best time (kept in `localStorage` on the phone), with Practice and Try again.
+  - Practice: untimed and never over. A dropped ball or a fall goes back through the start gate, and letting go
+    of both ropes after the release just lets the board hang low. A coaching box ticks off "Hold both ropes with
+    your thumbs" and "Hold the phone upright, still and level" (tipped back under 30°, within 3° of level and
+    barely moving); a "Start the real run" button sits under the Practice banner. The Level button recalibrates.
+  - Real run: "Hold still" (calibrates), 3-2-1 with the same coaching showing, then grab the ropes, find level,
+    release: the timer and the seeded wind start at the release, so everyone's wind lines up. The end card shows
+    time, cause, stage and best time (kept in `localStorage` on the phone), with Practice and Try again.
   - Fixed-step physics (240 Hz) in a `requestAnimationFrame` loop.
 - `?debug` on a desktop: arrow keys tilt the phone a degree at a time; the mouse sets a rope and leaves it held;
   `__htl.seek(t)` jumps the run clock (and the wind with it).
 
 ## Tuning
 
-Constants are at the top of `hold-the-line.js`. A node self-check (not committed) of the physics block, 20 wind
-seeds each: with no input the run ends in 0.2 s (both ropes slack); good thumbs with the phone dead still fall off
-the beam in 6.6–13 s; good thumbs with small, slow phone corrections (none under 2° of lean, at most 5° of roll,
-acting on 400 ms-old state) last 50 s to 2 minutes, mostly ending in a big gust; bracing against gusts with up to
-15° of roll on 300 ms-old state survives every big gust of the first 2.5 minutes (about three per run); a
-controller on 200 ms-old state survives 3 minutes. The tilt reading is unchanged by turning the phone ±80° about
-the vertical or pitching it 60–110°.
+Constants are at the top of `hold-the-line.js`. A node self-check (not committed) of the physics block, from the
+release, 20 wind seeds each: with no input the run ends in 0.2 s (both ropes slack); good thumbs with the phone
+held dead still survive 2 minutes in a calm, and with wind fall off in the first big gust (49–160 s); small, slow
+corrections (at most 4° of roll on 400 ms-old views) mostly fall in a big gust too (67 s to 3 minutes); turning
+the phone against the lean you see on 300 ms-old views, up to 15°, survives 4 minutes of gusts (about six big
+ones). The gate never ends a run and holds the clock and wind; the gyro fusion follows a screen-plane turn 1:1.
 
 ## Open questions
 
-- Is it fun, does the swaying view read as "you're leaning", and is rolling the phone toward level the natural
-  correction? Tune on device.
+- Is it fun, and is GAIN 2.5 right? Does the gyro's sign and scale match on iOS and Android (compare with
+  `?tilt=gravity`)? Tune on device.
 - Is a 0.6 s warning from the flag and streaks enough to brace for a big gust?
-- If the phone's own-axis turn still leaks in when held upright, take the gyro's rate about the screen normal
-  (`devicemotion` `rotationRate.alpha`) and blend it with gravity; needs testing on iOS and Android.
 - If it becomes a weekly game: a server clock and saves like Stack 'Em Up, a wind seed per game row, and points
   for the longest times.
