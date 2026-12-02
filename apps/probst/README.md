@@ -224,8 +224,11 @@ the bot resubmits the corrected draft for the player.
 
 A Kubernetes CronJob (`deploy/base/probst/cronjob.yaml`) runs `probst season reconcile --instance ID` every 5 minutes.
 It reads the season config synced into the database, not a file: after editing `seasons/NN.yaml` (or its
-template directory), run `probst season sync seasons/NN.yaml` (dry run) then `--yes`. Sync refuses while the
+template directory), run `probst season sync seasons/NN.yaml` (dry run, listing what changed) then `--yes`. Sync refuses while the
 live episode schedule differs from the file, and a concurrent sync loses rather than overwriting.
+The probst image carries `seasons/` from main (it's rebuilt when `seasons/` changes), so once a season-file
+change is merged and deployed, the job DMs the admins what changed (the dry run's list), anything sync would
+refuse, and the sync command to run. One DM per file version; it stays in the daily reminder until synced.
 **Merge:** `probst season merge seasons/NN.yaml N` (dry run, then `--yes`) sets `merge_episode`, opens Pick Your
 Champion (locks when Episode N+1 airs) and syncs. A merge set late can move the window with
 `scoring.champion.opens` / `.locks` (e.g. `2026-11-12 00:30`). After the merge, `probst challenge` refuses and
@@ -234,7 +237,7 @@ must contain "Pick Your Champion" so replies to it count as picks).
 
 `probst season reconcile FILE` still runs a file directly for local testing. Each successful scheduled run
 stamps a heartbeat; if none lands for 30 minutes, admins get a DM (once per stall).
-It only acts when the file has `automation: {enabled: true}` (plus `from_week` and the channel's `guild`; optional `approval_lead`, default `12h`), and
+It only acts when the file has `automation: {enabled: true}` (plus `from_week` and the channel's `guild`; optional `approval_lead`, default `12h`, and `wiki_fallback_after`, default `48h`), and
 it never sends anything itself: posts go through the admin approval DM, everything else is a one-time admin
 DM. Each run:
 
@@ -251,7 +254,12 @@ DM. Each run:
    out). Missing boots, unmatched names, non-tribal or tied challenges, and anything from
    `scoring.merge_episode` on are **holds**: record those by hand, then
    `probst episode import N --file FILE --resolve-holds --yes` imports the rest. Until survivoR is complete
-   the job just keeps checking. If results are still missing at `weekly.results.due`, the admins get a DM.
+   the job just keeps checking. **Wiki fallback:** if survivoR still isn't complete `automation.wiki_fallback_after`
+   after air time (default `48h`; `off` turns it off), the job builds the same import from the Survivor wiki
+   (`--source wiki`) and DMs it to the admins as a proposal: replying **yes** records it. It's one DM per episode;
+   a new one goes out (and the old yes is refused) only if the wiki's results change. Wiki holds stay holds.
+   Once survivoR has the episode, it replaces the wiki import and the admins get a DM if scores changed. If
+   results are still missing at `weekly.results.due`, the admins get a DM.
 3. **Scores post:** from `automation.approval_lead` before the week's post time (default `12h`: the 8pm post's
    approval DM goes out at 8am ET) once its episode is imported, it saves the standings snapshot and drafts the
    post (`seasons/NN-templates/scores.md`) for approval; once a game opens it also drafts the game-day reminder
@@ -274,7 +282,8 @@ HTTP only because `PROBST_ALLOW_HTTP_SERVER` names that exact URL. It runs `seas
 since Oct 7.
 
 **Daily reminder:** once a day from `automation.nudge_at` (ET, default `10:00`), the admins get one DM listing
-every issue still open on that run (next game unset, results missing, holds, conflicts, a waiting post).
+every issue still open on that run (next game unset, results missing, holds, conflicts, an unapproved
+import proposal, an unsynced season file, a waiting post).
 Fixed issues drop out; nothing open, no DM.
 
 ## Episode discussion threads
