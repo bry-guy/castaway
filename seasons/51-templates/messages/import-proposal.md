@@ -1,5 +1,6 @@
-🗳️ **Episode {{.Episode}} results need your OK** (survivoR {{.Revision}}):
-{{range .Review}}• {{.}}
+🗳️ **Episode {{.Episode}} results need your OK** ({{.Source}} {{.Revision}}):
+{{if .Behind}}survivoR still hasn't finished this episode ({{.Behind}}), so these are from the Survivor wiki. If survivoR later disagrees, its results replace these and I'll DM you the score update.
+{{end}}{{range .Review}}• {{.}}
 {{end}}
 This will record:
 {{range .Boots}}• {{.Name}}: place {{.Position}} ({{.Result}})
