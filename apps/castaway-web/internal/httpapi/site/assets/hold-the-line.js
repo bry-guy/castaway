@@ -1,13 +1,15 @@
 { // own block: page scripts share one global scope
-// Hold the Line (admin prototype), side view, phone held sideways in both hands. The castaway stands on a beam
-// holding two ropes; each rope runs up over a pulley and lifts one end of a board with a ball on it, and near each
-// end of the board is a hole. Each thumb is a rope: slide it down to pull, which raises that end; lift it and the
-// rope goes slack and that end drops. Tilting the phone keeps the castaway upright on the beam, but every lean drags
-// the ropes (the hands move with the body) and tilts the board. Ball in a hole, or a fall off the beam, ends the
-// run. Every 30 s a new stage makes the ropes touchier, the lean drag stronger and the wind gustier.
+// Hold the Line (admin prototype), first person, phone held upright in both hands. You stand on a balance beam on
+// the beach, looking out to sea at a board hanging in front of you on two ropes, a ball on it and a hole near
+// each end. The ropes run down to your hands: each thumb holds one rope's grip at the bottom of the screen, and
+// pulling a grip down raises that end of the board; let go and that rope goes slack and its end drops. The phone
+// is your balance: hold it still and level. Gusts and wobble lean you over (the whole view tilts), rolling the
+// phone counters it, and too far a lean is a fall off the beam. Every lean drags the ropes (your hands move with
+// you) and tips the board, and a jerky phone jostles the ball. Ball in a hole, or a fall, ends the run. Every
+// 30 s a new stage makes the ropes touchier, the lean drag stronger and the wind gustier.
 const DEG = Math.PI / 180;
 const BOARD_L = 1.0, HOLE_IN = 0.4, HOLE_W = 0.065; // the board (m); each hole from HOLE_IN to HOLE_IN + HOLE_W from its middle
-const BALL_R = 0.022;
+const BALL_R = 0.03;
 const RANGE = 0.24;            // how far a pulled rope lifts its end (m)
 const SLACK_H = -0.08;         // where a slack rope's end drops to, below the range
 const ROPE_RESP = 10;          // how fast a held end follows the thumb (1/s)
@@ -15,37 +17,39 @@ const SLACK_V = 1.2;           // how fast a slack end drops (m/s)
 const MAX_BOARD = 20 * DEG;    // the board's tilt, at most
 const BALL_G = 3.0;            // the ball's pull along a tilted board, g·sin(tilt) slowed down (m/s²)
 const ROLL = 0.25;             // rolling friction (1/s): it coasts, so a late correction overshoots
-const INSTAB = 2.2;            // the lean falls away from upright: an inverted pendulum (1/s²)
-const LEAN_DAMP = 0.6;         // (1/s)
-const CTRL = 3.0;              // how hard a tilted phone pushes the lean back (1/s² per radian)
+const INSTAB = 0.7;            // the lean slowly falls away from upright (1/s²): a still phone needs only small corrections
+const LEAN_DAMP = 1.6;         // (1/s)
+const CTRL = 2.0;              // how hard a rolled phone pushes the lean back (1/s² per radian)
+const WOBBLE = 0.05;           // a steady sway that keeps nudging you (1/s²)
 const LEAN0 = 0.8 * DEG;       // the lean at the start, either way
-const FALL_LEAN = 25 * DEG;    // past this the castaway falls off the beam
+const FALL_LEAN = 20 * DEG;    // past this you fall off the beam
+const JOLT_MIN = 0.6, JOLT = 0.12; // phone roll faster than this (rad/s) jostles the ball: m/s² per rad/s over it
 const MAX_TILT = 30 * DEG, DEAD = 0.5 * DEG; // phone roll used, and ignored jitter
 const STAGE_S = 30;
 // Stage 1's coupling (m of rope per radian of lean), gust strength (1/s²) and seconds between gusts; each stage
 // adds to rope sensitivity (thumb → height), coupling and gusts.
-const K0 = 0.12, GUST0 = 0.35, GUST_EVERY = 2.5;
-const VIEW = { x0: -0.75, x1: 0.75, y0: 0, y1: 1.08 };
+const K0 = 0.15, GUST0 = 0.12, GUST_EVERY = 3;
 const DEBUG = location.search.includes("debug");
 
 // <physics> (pure: no page state; a self-check can evaluate this part alone)
 const stageOf = (t) => 1 + Math.floor(t / STAGE_S);
 function tuning(stage) {
   const n = stage - 1;
-  return { sens: 1 + 0.15 * n, k: K0 * (1 + 0.25 * n), gust: GUST0 * (1 + 0.3 * n), every: GUST_EVERY / (1 + 0.15 * n) };
+  return { sens: 1 + 0.15 * n, k: K0 * (1 + 0.25 * n), gust: GUST0 * (1 + 0.35 * n), every: GUST_EVERY / (1 + 0.15 * n) };
 }
 function newState(rand) {
-  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: (rand() < 0.5 ? -1 : 1) * LEAN0, leanV: 0, gust: 0, gustTo: 0, gustIn: 1, t: 0 };
+  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: (rand() < 0.5 ? -1 : 1) * LEAN0, leanV: 0, gust: 0, gustTo: 0, gustIn: 1, t: 0, w: rand() * 6 };
 }
-// A held rope's end height for a pull (0..1, the thumb's place top to bottom), and the inverse.
+// A held rope's end height for a pull (0..1, the grip from its top to its bottom), and the inverse.
 const ropeTarget = (p, sens) => Math.max(0, Math.min(RANGE, RANGE / 2 + sens * (p - 0.5) * RANGE));
 const pullFor = (h, sens) => 0.5 + (h - RANGE / 2) / (sens * RANGE);
 // The board's end heights with the lean's drag: leaning right raises the left end and lowers the right one.
 function ends(s, k) { const c = k * s.lean; return { l: s.hL + c, r: s.hR - c }; }
 // tilt: + is the right end lower, so the ball rolls right.
 function tilt(s, k) { const e = ends(s, k); return Math.max(-MAX_BOARD, Math.min(MAX_BOARD, Math.atan2(e.l - e.r, BOARD_L))); }
-// One step. inp: { pL, pR (pull 0..1, or null when that thumb is off), phi (the phone's roll, + is right side
-// down) }. Returns "ball", "ropes" (both let go: the board drops) or "beam" when the run is over, else null.
+// One step. inp: { pL, pR (pull 0..1, or null when that thumb is off), phi (the phone's roll from level, + is right
+// side down), phiV (how fast it's rolling, rad/s) }. Returns "ball", "ropes" (both let go: the board drops) or
+// "beam" when the run is over, else null.
 function physics(s, inp, dt, stage, rand) {
   const tu = tuning(stage);
   for (const [h, p] of [["hL", inp.pL], ["hR", inp.pR]]) {
@@ -54,9 +58,11 @@ function physics(s, inp, dt, stage, rand) {
   }
   if ((s.gustIn -= dt) <= 0) { s.gustTo = (rand() * 2 - 1) * tu.gust; s.gustIn = tu.every * (0.5 + rand()); }
   s.gust += (s.gustTo - s.gust) * (1 - Math.exp(-2 * dt));
-  s.leanV += (INSTAB * Math.sin(s.lean) - LEAN_DAMP * s.leanV + CTRL * inp.phi + s.gust) * dt;
+  const wobble = WOBBLE * (Math.sin(1.3 * s.t + s.w) + 0.7 * Math.sin(2.9 * s.t + 2 * s.w));
+  s.leanV += (INSTAB * Math.sin(s.lean) - LEAN_DAMP * s.leanV + CTRL * inp.phi + s.gust + wobble) * dt;
   s.lean += s.leanV * dt;
-  s.v += (BALL_G * Math.sin(tilt(s, tu.k)) - ROLL * s.v) * dt;
+  const jolt = Math.max(0, Math.abs(inp.phiV || 0) - JOLT_MIN) * Math.sign(inp.phiV || 0);
+  s.v += (BALL_G * Math.sin(tilt(s, tu.k)) - ROLL * s.v + JOLT * jolt) * dt;
   s.x += s.v * dt;
   s.t += dt;
   if (Math.abs(s.x) > HOLE_IN + BALL_R / 2) return "ball";
@@ -69,31 +75,33 @@ function physics(s, inp, dt, stage, rand) {
 const $ = (id) => document.getElementById(id);
 const canvas = $("c"), ctx = canvas.getContext("2d");
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-let scale = 1, cx = 0, cy = 0, W = 0, H = 0, bg = null;
+// Layout (CSS px): the board's resting line, the horizon and the shore, the point the view sways about, and the
+// rope grips' columns and their pull range.
+let W = 0, H = 0, scale = 1, L = {}, bg = null;
 function resize() {
-  const d = devicePixelRatio || 1, top = 34, bottom = 56;
+  const d = devicePixelRatio || 1;
   W = innerWidth; H = innerHeight; canvas.width = W * d; canvas.height = H * d;
-  scale = Math.min(W / (VIEW.x1 - VIEW.x0), (H - top - bottom) / (VIEW.y1 - VIEW.y0));
-  cx = W / 2 - ((VIEW.x0 + VIEW.x1) / 2) * scale;
-  cy = H - bottom - (H - top - bottom - (VIEW.y1 - VIEW.y0) * scale) / 2 + VIEW.y0 * scale;
+  scale = Math.min(W * 0.82 / BOARD_L, H * 0.5 / BOARD_L);
+  L = { board: H * 0.33, horizon: H * 0.27, shore: H * 0.55, pivot: { x: W / 2, y: H * 0.7 },
+    grip: { l: W * 0.15, r: W * 0.85, top: H * 0.66, bot: H * 0.9 } };
   ctx.setTransform(d, 0, 0, d, 0, 0); bg = null;
 }
 addEventListener("resize", resize);
-const sx = (x) => cx + x * scale, sy = (y) => cy - y * scale;
+// world (m, x right of the board's middle, y up from mid-range) → screen, before the view's sway
+const sx = (x) => W / 2 + x * scale, sy = (y) => L.board - (y - RANGE / 2) * scale;
 
-// ---- tilt: the phone's roll in the screen plane, from deviceorientation, relative to a calibrated "level".
-// Gravity in the phone's frame is (sin γ cos β, −sin β), whichever way the screen is turned; the screen's angle
-// (90 or −90 held sideways) turns that into the roll on screen. Near flat it has no direction, so keep the last.
+// ---- tilt: the phone's roll in the screen plane (held upright), from deviceorientation, relative to a calibrated
+// "level" (as in Stack 'Em Up). Gravity in the phone's frame is (sin γ cos β, −sin β); near flat it has no
+// direction, so keep the last.
 let raw = null, cal = 0, fake = null, sensed = false;
 addEventListener("deviceorientation", (e) => {
   if (e.beta == null || e.gamma == null) return;
   raw = { b: e.beta * DEG, g: e.gamma * DEG }; sensed = true;
 });
-const screenAngle = () => (screen.orientation?.angle ?? window.orientation ?? 0) * DEG;
 function roll() {
   if (!raw) return null;
   const x = Math.sin(raw.g) * Math.cos(raw.b), y = Math.sin(raw.b);
-  return Math.hypot(x, y) < 0.3 ? null : Math.atan2(x, y) + screenAngle();
+  return Math.hypot(x, y) < 0.3 ? null : Math.atan2(x, y);
 }
 function level() { const r = roll(); if (r != null) cal = r; }
 function readPhi(prev) {
@@ -105,16 +113,15 @@ function readPhi(prev) {
   return clamp(d, -MAX_TILT, MAX_TILT);
 }
 
-// ---- thumbs: the left half of the screen is the left rope, the right half the right one. Lower = more pull. ----
-const thumbs = { L: null, R: null }; // { id, x, y }
-const pullAt = (y) => clamp((y - H * 0.18) / (H * 0.64), 0, 1);
+// ---- thumbs: a touch on the left half holds the left rope's grip, the right half the right one; lower = more pull ----
+const thumbs = { L: null, R: null }; // { id, y }
+const pullAt = (y) => clamp((y - L.grip.top) / (L.grip.bot - L.grip.top), 0, 1);
 canvas.addEventListener("pointerdown", (e) => {
-  const side = e.clientX < W / 2 ? "L" : "R";
-  thumbs[side] = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  thumbs[e.clientX < W / 2 ? "L" : "R"] = { id: e.pointerId, y: e.clientY };
   try { canvas.setPointerCapture(e.pointerId); } catch {}
 });
 canvas.addEventListener("pointermove", (e) => {
-  for (const t of Object.values(thumbs)) if (t?.id === e.pointerId) { t.x = e.clientX; t.y = e.clientY; }
+  for (const t of Object.values(thumbs)) if (t?.id === e.pointerId) t.y = e.clientY;
 });
 function letGo(e) {
   if (DEBUG && e.pointerType === "mouse") return; // a desktop has one mouse: a rope stays held where you left it
@@ -124,46 +131,49 @@ canvas.addEventListener("pointerup", letGo);
 canvas.addEventListener("pointercancel", letGo);
 document.addEventListener("gesturestart", (e) => e.preventDefault());
 document.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
-const input = (phi) => ({ pL: thumbs.L ? pullAt(thumbs.L.y) : null, pR: thumbs.R ? pullAt(thumbs.R.y) : null, phi });
+const input = () => ({ pL: thumbs.L ? pullAt(thumbs.L.y) : null, pR: thumbs.R ? pullAt(thumbs.R.y) : null, phi, phiV });
 
 // ---- game state ----
-// phase: intro, practice, countdown, run, over (falling, before the card), done.
-let s = newState(Math.random), phase = "intro", phi = 0, stage = 1, cause = null, overFor = 0, ballFall = null;
+// phase: intro, menu, practice, countdown, run, over (falling, before the card), done.
+let s = newState(Math.random), phase = "intro", phi = 0, phiV = 0, stage = 1, cause = null, overFor = 0, ballFall = null;
 const BEST_KEY = "hold-the-line-best";
 const best = () => +localStorage.getItem(BEST_KEY) || 0;
 function fmt(ms) { const t = Math.max(0, ms) / 1000; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; }
 function pop(text) { const el = $("pop"); el.textContent = text; el.classList.toggle("long", text.length > 12); el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
 function reset() { s = newState(Math.random); stage = 1; cause = null; ballFall = null; overFor = 0; $("stage").textContent = 1; }
 function hud() { $("time").textContent = fmt(s.t * 1000); $("best").textContent = best() ? fmt(best()) : "–"; }
-function holdLevel(then) {
-  const el = $("count"); el.classList.add("msg"); el.classList.remove("hidden"); el.textContent = "Hold your phone level";
-  setTimeout(() => { el.classList.remove("msg"); el.classList.add("hidden"); level(); then(); }, 1400);
-}
+const show = (id, on) => $(id).classList.toggle("hidden", !on);
+function menu() { phase = "menu"; reset(); hud(); show("practicing", false); show("real", false); show("coach", false); show("menu", true); }
 function startPractice() {
-  reset(); hud(); phase = "practice";
-  $("practicing").classList.remove("hidden"); $("ready").classList.remove("hidden"); pop("Practice!");
+  show("menu", false); show("done", false); reset(); hud(); level(); phase = "practice";
+  show("practicing", true); show("real", true); show("coach", true); pop("Practice");
 }
-function startCountdown() {
-  phase = "countdown"; $("practicing").classList.add("hidden"); $("ready").classList.add("hidden");
-  reset(); hud();
-  holdLevel(() => {
-    let n = 3;
-    const el = $("count"); el.classList.remove("hidden"); el.textContent = n;
+function startRun() {
+  show("menu", false); show("done", false); show("practicing", false); show("real", false); show("coach", true);
+  phase = "countdown"; reset(); hud();
+  const el = $("count"); el.classList.add("msg"); show("count", true); el.textContent = "Hold still";
+  setTimeout(() => { // calibrate on the steady phone, then 3-2-1
+    level(); el.classList.remove("msg");
+    let n = 3; el.textContent = n;
     const tick = setInterval(() => {
       n--;
       if (n > 0) { el.textContent = n; return; }
-      clearInterval(tick); el.classList.add("hidden");
+      clearInterval(tick); show("count", false); show("coach", false);
       reset(); phase = "run"; pop("Go!");
     }, 800);
-  });
+  }, 1400);
 }
 const CAUSES = { ball: "Ball dropped", ropes: "Ball dropped: you let go", beam: "Fell off the beam" };
-function over(why) { // the ball falls or the castaway does; the card follows
+function over(why) { // the ball falls or you do; in a run the card follows, in practice you go again
   cause = why; overFor = 0; navigator.vibrate?.([40, 30, 40]);
-  if (why !== "beam") { const f = boardFrame(); const p = f.at(s.x, BALL_R); ballFall = { x: p.x, y: p.y, vx: s.v * Math.cos(f.rot), vy: 0 }; }
-  pop(CAUSES[why] + "!");
-  if (phase === "practice") { setTimeout(() => { if (phase === "practice") { reset(); pop("Again!"); } }, 1300); return; }
-  phase = "over";
+  if (why !== "beam") { const p = boardFrame().at(s.x, BALL_R); ballFall = { x: p.x, y: p.y, vx: s.v, vy: 0 }; }
+  if (phase === "run") { phase = "over"; pop(CAUSES[why] + "!"); return; }
+  pop(why === "beam" ? "Fell off! Back on" : "Dropped! New ball");
+  setTimeout(() => {
+    if (phase !== "practice") return;
+    if (why === "beam") { s.lean = 0; s.leanV = 0; s.gust = s.gustTo = 0; } else { s.x = 0; s.v = 0; }
+    cause = null; ballFall = null;
+  }, 900);
 }
 function finish() {
   phase = "done";
@@ -172,151 +182,154 @@ function finish() {
   $("cause").textContent = CAUSES[cause]; $("final").textContent = fmt(ms);
   $("summary").textContent = `Stage ${stage}` + (prev && !isBest ? ` · best ${fmt(prev)}` : "") + ". Not scored.";
   const row = $("stamps"); row.textContent = "";
-  $("done").classList.remove("hidden"); hud();
+  show("done", true); hud();
   if (isBest) setTimeout(() => { const el = document.createElement("span"); el.className = "stamp ace"; el.textContent = "New best"; row.append(el); navigator.vibrate?.(25); }, 400);
 }
 
 // ---- the game step (fixed 240 Hz) ----
 function step(dt) {
-  if (phase === "practice" && !cause || phase === "run") {
-    const why = physics(s, input(phi), dt, phase === "run" ? stageOf(s.t) : 1, Math.random);
+  if ((phase === "practice" && !cause) || phase === "run") {
+    const why = physics(s, input(), dt, phase === "run" ? stageOf(s.t) : 1, Math.random);
     if (phase === "run" && stageOf(s.t) !== stage) {
       stage = stageOf(s.t); $("stage").textContent = stage; pop(`Stage ${stage}: hands down the rope`); navigator.vibrate?.(20);
     }
-    if (why) over(why);
+    if (why && !(why === "ropes" && phase === "practice")) over(why); // practice: let go and the board just hangs low
     return;
   }
-  if (cause) { // after the end: the ball drops through, or the castaway keeps falling
+  if (cause) { // after the end: the ball drops through, or you keep falling
     overFor += dt;
     if (ballFall) { ballFall.vy -= 9.8 * dt; ballFall.x += ballFall.vx * dt; ballFall.y += ballFall.vy * dt; }
-    else if (Math.abs(s.lean) < 80 * DEG) { s.leanV += 6 * Math.sign(s.lean) * dt; s.lean += s.leanV * dt; }
+    else if (Math.abs(s.lean) < 50 * DEG) { s.leanV += 4 * Math.sign(s.lean) * dt; s.lean += s.leanV * dt; }
     if (phase === "over" && overFor > 1.1) finish();
   }
 }
 
-// ---- the board in the world: its middle hangs at BOARD_Y plus the ends' mean height ----
-const BOARD_Y = 0.68, BOARD_T = 0.022, PULLEY = { x: BOARD_L / 2, y: 0.99, r: 0.026 }, FEET = { x: 0, y: 0.13 };
+// ---- the board in the world ----
 function boardFrame() {
-  const k = tuning(stage).k, e = ends(s, k), rot = tilt(s, k), mid = BOARD_Y + (e.l + e.r) / 2;
+  const k = tuning(stage).k, e = ends(s, k), rot = tilt(s, k), mid = (e.l + e.r) / 2;
   const c = Math.cos(rot), n = Math.sin(rot);
   return { rot, at: (u, v) => ({ x: u * c + v * n, y: mid - u * n + v * c }) }; // u along the board, v up from its top
 }
-const body = (u, v) => { const c = Math.cos(s.lean), n = Math.sin(s.lean); return { x: FEET.x + u * c + v * n, y: FEET.y - u * n + v * c }; };
 
-// ---- drawing: flat, matte, Tilt Table's jungle ----
+// ---- drawing: the beach just past noon, flat and matte. Static layers are drawn once per size, big enough to
+// sway under; the view (everything but your thumbs' grips and the ropes' lower ends) turns with your lean. ----
 const INK = "#2b2418", ROPE = "#d9c08a";
-const rnd = ((seed) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647))(51);
-const FRONDS = Array.from({ length: 26 }, () => ({ x: rnd(), y: rnd() * 0.7, a: rnd() * 6.3, s: 0.6 + rnd() * 0.9, k: rnd() < 0.5 }));
-function leaf(g, x, y, a, sz, color, vein) {
-  g.save(); g.translate(x, y); g.rotate(a); g.scale(sz, sz);
-  g.fillStyle = color; g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(18, -26, 62, -24, 84, 0); g.bezierCurveTo(62, 24, 18, 26, 0, 0); g.fill();
-  g.strokeStyle = vein; g.lineWidth = 2; g.beginPath(); g.moveTo(2, 0); g.lineTo(80, 0); g.stroke();
-  g.restore();
-}
-function jungle() { // sky through the canopy, fronds, sand: drawn once per size
+const SUN = { x: 0.64, y: 0.1 }; // a little right of overhead (fractions of the screen)
+function beach() {
   if (bg) return bg;
-  const d = devicePixelRatio || 1, c = document.createElement("canvas"); c.width = W * d; c.height = H * d;
-  const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0);
-  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, "#9cc9a4"); sky.addColorStop(0.6, "#4f7f4a"); sky.addColorStop(1, "#2c4a2b");
-  g.fillStyle = sky; g.fillRect(0, 0, W, H);
-  FRONDS.forEach((l) => leaf(g, l.x * W, l.y * H, l.a, l.s, l.k ? "rgba(40,80,40,.55)" : "rgba(30,60,30,.5)", "rgba(20,40,15,.35)"));
-  const sand = sy(0.04);
-  g.fillStyle = "#c9ad74"; g.fillRect(0, sand, W, H - sand);
-  g.fillStyle = "rgba(120,90,40,.25)"; for (let i = 0; i < W / 3; i++) g.fillRect(rnd() * W, sand + rnd() * (H - sand), 2, 2);
-  bg = c; return c;
+  const d = devicePixelRatio || 1, R = Math.ceil(Math.hypot(Math.max(L.pivot.x, W - L.pivot.x), Math.max(L.pivot.y, H - L.pivot.y))) + 8;
+  const c = document.createElement("canvas"); c.width = c.height = 2 * R * d;
+  const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); g.translate(R - L.pivot.x, R - L.pivot.y); // screen coordinates
+  const x0 = L.pivot.x - R, x1 = L.pivot.x + R, y0 = L.pivot.y - R, y1 = L.pivot.y + R;
+  const sky = g.createLinearGradient(0, y0, 0, L.horizon); sky.addColorStop(0, "#3f97d6"); sky.addColorStop(1, "#bfe3f2");
+  g.fillStyle = sky; g.fillRect(x0, y0, x1 - x0, L.horizon - y0);
+  const sun = { x: W * SUN.x, y: H * SUN.y }, glow = g.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, W * 0.45);
+  glow.addColorStop(0, "rgba(255,252,225,.95)"); glow.addColorStop(0.12, "rgba(255,247,200,.6)"); glow.addColorStop(1, "rgba(255,247,200,0)");
+  g.fillStyle = glow; g.fillRect(x0, y0, x1 - x0, L.horizon - y0);
+  g.fillStyle = "#fffbe6"; g.beginPath(); g.arc(sun.x, sun.y, W * 0.055, 0, 7); g.fill();
+  g.fillStyle = "rgba(255,255,255,.85)"; // a few flat clouds, low on the horizon
+  for (const [cx, cy, w] of [[0.18, 0.21, 0.22], [0.8, 0.235, 0.16], [0.45, 0.25, 0.12]]) { g.beginPath(); g.ellipse(W * cx, H * cy, W * w / 2, H * 0.008, 0, 0, 7); g.fill(); }
+  const sea = g.createLinearGradient(0, L.horizon, 0, L.shore); sea.addColorStop(0, "#1f6f9c"); sea.addColorStop(0.6, "#2b9bb5"); sea.addColorStop(1, "#5cc8c2");
+  g.fillStyle = sea; g.fillRect(x0, L.horizon, x1 - x0, L.shore - L.horizon);
+  g.fillStyle = "rgba(255,250,220,.35)"; // the sun's glitter on the water, under the sun
+  for (let i = 0; i < 70; i++) { const t = i / 70, y = L.horizon + (L.shore - L.horizon) * t * t, w = 4 + 30 * t; g.fillRect(sun.x - w * 2 + ((i * 37) % 11) * w * 0.35, y, w, 1.5); }
+  const sand = g.createLinearGradient(0, L.shore, 0, y1); sand.addColorStop(0, "#d9c18c"); sand.addColorStop(1, "#ead7a8");
+  g.fillStyle = sand; g.fillRect(x0, L.shore, x1 - x0, y1 - L.shore);
+  g.fillStyle = "rgba(150,115,60,.22)"; let seed = 7;
+  for (let i = 0; i < 900; i++) { seed = (seed * 16807) % 2147483647; const a = seed / 2147483647; seed = (seed * 16807) % 2147483647; g.fillRect(x0 + a * (x1 - x0), L.shore + (seed / 2147483647) * (y1 - L.shore), 2, 2); }
+  // driftwood and a coconut, with the short shadows of a high sun (cast a little left)
+  g.fillStyle = "rgba(90,70,40,.3)"; g.beginPath(); g.ellipse(W * 0.2, H * 0.635, W * 0.13, H * 0.008, -0.05, 0, 7); g.fill();
+  g.beginPath(); g.ellipse(W * 0.79, H * 0.605, W * 0.035, H * 0.006, 0, 0, 7); g.fill();
+  g.fillStyle = "#9b7a55"; g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.roundRect(W * 0.09, H * 0.615, W * 0.23, H * 0.017, 6); g.fill(); g.stroke();
+  g.fillStyle = "#6b4a2b"; g.beginPath(); g.arc(W * 0.8, H * 0.595, W * 0.026, 0, 7); g.fill(); g.stroke();
+  bg = { c, R }; return bg;
 }
-function bamboo(x0, y0, x1, y1, w, color = "#c9b25e") {
-  const len = Math.hypot(x1 - x0, y1 - y0);
-  ctx.save(); ctx.translate(x0, y0); ctx.rotate(Math.atan2(y1 - y0, x1 - x0));
-  ctx.fillStyle = color; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.roundRect(0, -w / 2, len, w, w / 2); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = "rgba(255,255,230,.35)"; ctx.fillRect(w * 0.3, -w / 2 + 2, len - w * 0.6, w * 0.22);
-  ctx.restore();
-}
-function line(a, b, w, color) { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(sx(a.x), sy(a.y)); ctx.lineTo(sx(b.x), sy(b.y)); ctx.stroke(); }
-function drawFrame() { // two posts, a crossbar and a pulley over each end of the board
-  const k = scale;
-  bamboo(sx(-0.64), sy(0.03), sx(-0.64), sy(1.05), 0.04 * k);
-  bamboo(sx(0.64), sy(0.03), sx(0.64), sy(1.05), 0.04 * k);
-  bamboo(sx(-0.68), sy(1.03), sx(0.68), sy(1.03), 0.035 * k);
-  for (const d of [-1, 1]) {
-    ctx.fillStyle = "#6b4423"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(sx(d * PULLEY.x), sy(PULLEY.y), PULLEY.r * k, 0, 7); ctx.fill(); ctx.stroke();
+function waves(t) { // swells rolling in and the foam line washing up and back
+  ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 2;
+  for (let k = 0; k < 3; k++) {
+    const f = ((t / 7 + k / 3) % 1), y = L.horizon + (L.shore - L.horizon) * (0.25 + 0.75 * f * f);
+    ctx.globalAlpha = Math.sin(f * Math.PI);
+    ctx.beginPath(); for (let x = -W * 0.4; x <= W * 1.4; x += 24) ctx.lineTo(x, y + Math.sin(x / 45 + k * 2) * 1.5); ctx.stroke();
   }
+  ctx.globalAlpha = 1;
+  const wash = L.shore + H * 0.012 + Math.sin(t * 0.8) * H * 0.012; // laps up the sand and back
+  ctx.fillStyle = "rgba(92,200,194,.55)"; ctx.beginPath(); ctx.moveTo(-W * 0.4, L.shore);
+  for (let x = -W * 0.4; x <= W * 1.4; x += 16) ctx.lineTo(x, wash + Math.sin(x / 38 + t * 0.9) * 3);
+  ctx.lineTo(W * 1.4, L.shore); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 3; ctx.beginPath();
+  for (let x = -W * 0.4; x <= W * 1.4; x += 16) ctx.lineTo(x, wash + Math.sin(x / 38 + t * 0.9) * 3); ctx.stroke();
 }
-function drawBeam() {
-  const k = scale;
-  for (const x of [-0.3, 0.3]) { ctx.fillStyle = "#7a5230"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.rect(sx(x - 0.03), sy(0.11), 0.06 * k, 0.08 * k); ctx.fill(); ctx.stroke(); }
-  bamboo(sx(-0.4), sy(0.115), sx(0.4), sy(0.115), 0.03 * k, "#a0703e");
-}
-function drawCastaway() { // a buff-wearing castaway, leaning from the feet; arms up to the ropes
-  const k = scale, pulls = input(phi);
-  // danger marks: past these the castaway falls
-  for (const d of [-1, 1]) { const a = body(0, 0), b = { x: FEET.x + Math.sin(d * FALL_LEAN) * 0.5, y: FEET.y + Math.cos(FALL_LEAN) * 0.5 }; ctx.setLineDash([4, 6]); line(a, b, 1.5, "rgba(200,55,45,.55)"); ctx.setLineDash([]); }
-  const hip = body(0, 0.17), neck = body(0, 0.31), head = body(0, 0.36);
-  line(body(-0.025, 0), hip, 0.03 * k, "#5a4630"); line(body(0.025, 0), hip, 0.03 * k, "#5a4630");
-  line(hip, neck, 0.06 * k, "#2f6b3a");
-  const hand = (d, p) => body(d * 0.14, 0.27 + 0.12 * (1 - (p ?? 0.15))); // pulling draws the hand down
-  const hands = { L: hand(-1, pulls.pL), R: hand(1, pulls.pR) };
-  for (const d of [-1, 1]) line(body(d * 0.04, 0.3), hands[d < 0 ? "L" : "R"], 0.022 * k, "#b07a4f");
-  ctx.fillStyle = "#b07a4f"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(sx(head.x), sy(head.y), 0.04 * k, 0, 7); ctx.fill(); ctx.stroke();
-  const buff = body(0, 0.385); ctx.fillStyle = "#c8372d"; ctx.beginPath(); ctx.ellipse(sx(buff.x), sy(buff.y), 0.04 * k, 0.014 * k, s.lean, 0, 7); ctx.fill();
-  return hands;
-}
-function drawRopes(hands, f) { // board end → up to the pulley → down to the hand: straight when pulled, sagging when slack
-  const pulls = input(phi), k = scale;
-  for (const d of [-1, 1]) {
-    const side = d < 0 ? "L" : "R", end = f.at(d * BOARD_L / 2 * 0.96, 0), top = { x: d * PULLEY.x, y: PULLEY.y };
-    line(end, { x: end.x, y: top.y }, 0.008 * k, ROPE);
-    const from = { x: d * (PULLEY.x - PULLEY.r), y: PULLEY.y }, to = hands[side];
-    ctx.strokeStyle = ROPE; ctx.lineWidth = 0.008 * k; ctx.beginPath(); ctx.moveTo(sx(from.x), sy(from.y));
-    if ((side === "L" ? pulls.pL : pulls.pR) == null) ctx.quadraticCurveTo(sx((from.x + to.x) / 2), sy(Math.min(from.y, to.y) - 0.22), sx(to.x), sy(to.y));
-    else ctx.lineTo(sx(to.x), sy(to.y));
-    ctx.stroke();
-  }
-}
-function drawBoard(f) { // the board, a hole near each end
-  const k = scale, a = HOLE_IN, b = HOLE_IN + HOLE_W, L = BOARD_L / 2;
-  const p = f.at(0, 0);
+const DEPTH = 0.05, THICK = 0.035; // the board's top face (seen from just above) and front edge, in m
+function drawBoard(f) {
+  const k = scale, a = HOLE_IN, b = HOLE_IN + HOLE_W, h = BOARD_L / 2, p = f.at(0, 0);
   ctx.save(); ctx.translate(sx(p.x), sy(p.y)); ctx.rotate(f.rot);
-  ctx.fillStyle = "#a0703e"; ctx.strokeStyle = INK; ctx.lineWidth = 2;
-  for (const [u0, u1] of [[-L, -b], [-a, a], [b, L]]) { ctx.beginPath(); ctx.rect(u0 * k, 0, (u1 - u0) * k, BOARD_T * k); ctx.fill(); ctx.stroke(); }
-  ctx.fillStyle = "rgba(20,12,4,.55)"; for (const d of [-1, 1]) ctx.fillRect((d < 0 ? -b : a) * k, 0, HOLE_W * k, BOARD_T * k * 0.4);
+  ctx.fillStyle = "rgba(20,30,40,.18)"; ctx.beginPath(); ctx.ellipse(-0.02 * k, (THICK + 0.25) * k, h * k, 0.02 * k, 0, 0, 7); ctx.fill(); // its shadow, just below
+  ctx.strokeStyle = INK; ctx.lineWidth = 2;
+  ctx.fillStyle = "#c08a50"; ctx.beginPath(); ctx.rect(-h * k, -DEPTH * k, 2 * h * k, DEPTH * k); ctx.fill(); ctx.stroke(); // top face
+  ctx.fillStyle = "#8a5d34"; ctx.beginPath(); ctx.rect(-h * k, 0, 2 * h * k, THICK * k); ctx.fill(); ctx.stroke(); // front edge
+  ctx.fillStyle = "#1a120a"; for (const d of [-1, 1]) { ctx.beginPath(); ctx.ellipse(d * (a + b) / 2 * k, -DEPTH / 2 * k, HOLE_W / 2 * k, DEPTH * 0.36 * k, 0, 0, 7); ctx.fill(); }
+  ctx.fillStyle = "rgba(255,255,255,.18)"; ctx.fillRect(-h * k + 3, -DEPTH * k + 2, 2 * h * k - 6, 3); // sunlit top
   ctx.restore();
 }
 function drawBall(f) {
-  const p = ballFall ?? f.at(s.x, BALL_R), k = scale, r = BALL_R * k;
-  const g = ctx.createRadialGradient(sx(p.x) - r * 0.4, sy(p.y) - r * 0.4, r * 0.1, sx(p.x), sy(p.y), r); g.addColorStop(0, "#f3e9d2"); g.addColorStop(1, "#8e7d5c");
-  ctx.fillStyle = g; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), r, 0, 7); ctx.fill(); ctx.stroke();
+  const p = ballFall ?? f.at(s.x, BALL_R), k = scale, r = BALL_R * k, X = sx(p.x), Y = sy(p.y) - DEPTH * k / 2;
+  if (!ballFall) { ctx.fillStyle = "rgba(20,12,4,.35)"; ctx.beginPath(); ctx.ellipse(X - r * 0.2, Y + r * 0.9, r * 0.9, r * 0.3, f.rot, 0, 7); ctx.fill(); }
+  const g = ctx.createRadialGradient(X + r * 0.35, Y - r * 0.45, r * 0.1, X, Y, r); g.addColorStop(0, "#fffdf2"); g.addColorStop(1, "#9c8a64");
+  ctx.fillStyle = g; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X, Y, r, 0, 7); ctx.fill(); ctx.stroke();
 }
-function drawThumbs() { // a grip ring under each thumb, or a pulsing "hold here" where one should be
-  const t = performance.now() / 1000, pulse = 0.5 + 0.5 * Math.sin(t * 5), live = phase === "practice" || phase === "run" || phase === "countdown";
+const sway = (p) => { // screen point after the view's sway: a lean right turns the world left
+  const c = Math.cos(-s.lean), n = Math.sin(-s.lean), dx = p.x - L.pivot.x, dy = p.y - L.pivot.y;
+  return { x: L.pivot.x + dx * c - dy * n, y: L.pivot.y + dx * n + dy * c };
+};
+function gripY(side) { const t = thumbs[side]; return t ? clamp(t.y, L.grip.top, L.grip.bot) : (L.grip.top + L.grip.bot) / 2; }
+function drawRopes(f) { // each board end down to its grip, then on down to your hand: taut when held, sagging when slack
+  const held = input(), now = performance.now() / 1000, pulse = 0.5 + 0.5 * Math.sin(now * 5), live = phase !== "intro" && phase !== "menu" && phase !== "done";
   for (const side of ["L", "R"]) {
-    const th = thumbs[side];
-    if (th) { ctx.strokeStyle = "rgba(236,230,214,.7)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(th.x, th.y, 30, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(th.x - 16, th.y); ctx.lineTo(th.x + 16, th.y); ctx.stroke(); }
+    const d = side === "L" ? -1 : 1, end = f.at(d * BOARD_L / 2 * 0.94, -THICK), top = sway({ x: sx(end.x), y: sy(end.y) });
+    const gx = side === "L" ? L.grip.l : L.grip.r, gy = gripY(side), on = (side === "L" ? held.pL : held.pR) != null;
+    ctx.strokeStyle = ROPE; ctx.lineWidth = 5; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(top.x, top.y);
+    if (on) ctx.lineTo(gx, gy); else ctx.quadraticCurveTo((top.x + gx) / 2 + d * 30, Math.max(top.y, gy) + 40, gx, gy);
+    ctx.lineTo(gx, H + 10); ctx.stroke();
+    ctx.strokeStyle = "rgba(43,36,24,.35)"; ctx.lineWidth = 1; ctx.stroke();
+    // the grip: a rope-wrapped handle where the thumb goes
+    const w = 30, h = 50;
+    ctx.fillStyle = "#b8864f"; ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(gx - w / 2, gy - h / 2, w, h, 10); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(60,35,15,.6)"; ctx.lineWidth = 2;
+    for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(gx - w / 2 + 2, gy + i * 9 - 4); ctx.lineTo(gx + w / 2 - 2, gy + i * 9 + 4); ctx.stroke(); }
+    if (on) { ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(gx, gy, 36, 0, 7); ctx.stroke(); }
     else if (live) {
-      const x = side === "L" ? W * 0.1 : W * 0.9, y = H * 0.5;
-      ctx.strokeStyle = `rgba(232,185,35,${0.4 + 0.5 * pulse})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 30, 0, 7); ctx.stroke();
-      ctx.fillStyle = "#e8b923"; ctx.font = "600 12px Futura, sans-serif"; ctx.textAlign = "center"; ctx.fillText("HOLD", x, y + 4);
+      ctx.strokeStyle = `rgba(232,185,35,${0.45 + 0.5 * pulse})`; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(gx, gy, 36 + 4 * pulse, 0, 7); ctx.stroke();
+      ctx.fillStyle = "#e8b923"; ctx.font = "700 13px Futura, sans-serif"; ctx.textAlign = "center"; ctx.fillText("HOLD", gx, gy - 46);
     }
   }
+  ctx.fillStyle = "rgba(236,230,214,.5)"; // the pull range: up = slack-ish, down = pulled
+  for (const gx of [L.grip.l, L.grip.r]) { ctx.fillRect(gx + 24, L.grip.top, 2, L.grip.bot - L.grip.top); ctx.fillRect(gx + 20, L.grip.bot, 10, 2); ctx.fillRect(gx + 20, L.grip.top, 10, 2); }
 }
 function draw() {
-  ctx.drawImage(jungle(), 0, 0, W, H);
-  drawFrame(); drawBeam();
-  const hands = drawCastaway(), f = boardFrame();
-  drawRopes(hands, f); drawBoard(f); drawBall(f); drawThumbs();
+  const b = beach(), t = performance.now() / 1000, f = boardFrame();
+  ctx.save(); ctx.translate(L.pivot.x, L.pivot.y); ctx.rotate(-s.lean); ctx.translate(-L.pivot.x, -L.pivot.y);
+  ctx.drawImage(b.c, L.pivot.x - b.R, L.pivot.y - b.R, 2 * b.R, 2 * b.R);
+  waves(t); drawBoard(f); drawBall(f);
+  ctx.restore();
+  drawRopes(f);
+}
+
+// ---- coaching: both grips held, the phone still and level ----
+function coach() {
+  const held = thumbs.L && thumbs.R, still = Math.abs(phi) < 3 * DEG && Math.abs(phiV) < 0.25;
+  $("coach-ropes").classList.toggle("ok", !!held); $("coach-still").classList.toggle("ok", still);
 }
 
 let last = performance.now(), acc = 0;
 const STEP = 1 / 240;
 function frame(now) {
-  acc += Math.min(0.05, (now - last) / 1000); last = now;
-  phi = readPhi(phi);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; acc += dt;
+  const prev = phi; phi = readPhi(phi);
+  if (dt > 0) phiV += ((phi - prev) / dt - phiV) * (1 - Math.exp(-dt / 0.08));
   while (acc >= STEP) { step(STEP); acc -= STEP; }
   if (phase === "run") $("time").textContent = fmt(s.t * 1000);
-  $("bubble").style.transform = `translateX(${-clamp(phi / MAX_TILT, -1, 1) * 15}px)`; // runs uphill
-  draw();
+  $("bubble").style.transform = `translateX(${-clamp(phi / (10 * DEG), -1, 1) * 15}px)`; // runs uphill; at the edge 10° off level
+  coach(); draw();
   requestAnimationFrame(frame);
 }
 
@@ -325,7 +338,7 @@ const phone = matchMedia("(pointer: coarse)").matches && "DeviceOrientationEvent
 function noGo(text) { $("how").textContent = text; document.querySelector(".flat").style.display = "none"; $("hint").textContent = ""; $("go").classList.add("hidden"); }
 async function wake() { try { await navigator.wakeLock?.request("screen"); } catch {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && phase !== "intro") wake(); });
-if (!phone && !DEBUG) noGo("Hold the Line needs a phone: your thumbs pull the ropes and tilting it keeps you on the beam. Open this page on your phone.");
+if (!phone && !DEBUG) noGo("Hold the Line needs a phone: your thumbs hold the ropes and the phone is your balance. Open this page on your phone.");
 $("go").onclick = async () => {
   if (!DEBUG) {
     let answer = "";
@@ -335,21 +348,21 @@ $("go").onclick = async () => {
     while (!sensed && performance.now() - t < 1500) await new Promise((r) => setTimeout(r, 50));
     if (!sensed) return noGo("No tilt readings. Hold the Line needs a phone with motion access allowed.");
   }
-  screen.orientation?.lock?.("landscape").catch(() => {});
-  wake();
-  $("intro").classList.add("hidden");
-  holdLevel(startPractice);
+  screen.orientation?.lock?.("portrait").catch(() => {});
+  wake(); level();
+  show("intro", false); menu();
 };
-$("ready").onclick = () => startCountdown();
+for (const id of ["practice", "again-practice"]) $(id).onclick = () => startPractice();
+for (const id of ["run", "real", "again"]) $(id).onclick = () => startRun();
 $("level").onclick = () => { level(); pop("Level"); };
-$("again").onclick = () => { $("done").classList.add("hidden"); startCountdown(); };
 
 if (DEBUG) { // desktop testing: arrows tilt the phone a degree at a time; the mouse sets a rope and leaves it held
   addEventListener("keydown", (e) => {
     const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (d) fake = clamp((fake ?? 0) + d * DEG, -MAX_TILT, MAX_TILT);
   });
-  window.__htl = { state: () => ({ phase, stage, cause, ...s, lean: s.lean / DEG, phi: phi / DEG }), tilt: (deg) => { fake = deg == null ? null : deg * DEG; }, thumbs };
+  window.__htl = { state: () => ({ phase, stage, cause, ...s, lean: s.lean / DEG, phi: phi / DEG }), tilt: (deg) => { fake = deg == null ? null : deg * DEG; },
+    hold: (side, pull) => { thumbs[side] = pull == null ? null : { id: side, y: L.grip.top + pull * (L.grip.bot - L.grip.top) }; }, lean: (deg) => { s.lean = deg * DEG; } };
 }
 resize(); hud(); requestAnimationFrame(frame);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
