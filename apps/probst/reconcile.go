@@ -28,6 +28,24 @@ type automationConfig struct {
 	NudgeAt  string `yaml:"nudge_at"`  // daily reminder time, ET "15:04" (default 10:00)
 	// ApprovalLead is how long before a scores post's time its approval DM goes out (a Go duration, default 12h).
 	ApprovalLead string `yaml:"approval_lead"`
+	// WikiFallbackAfter is how long after air time, with survivoR still incomplete, the job proposes the
+	// Survivor wiki's results for approval (a Go duration, default 48h; "off" turns it off).
+	WikiFallbackAfter string `yaml:"wiki_fallback_after"`
+}
+
+// wikiFallbackAfter is automation.wiki_fallback_after, defaulting to 48 hours; on is false for "off".
+func wikiFallbackAfter(f seasonFile) (after time.Duration, on bool, err error) {
+	switch f.Automation.WikiFallbackAfter {
+	case "":
+		return 48 * time.Hour, true, nil
+	case "off":
+		return 0, false, nil
+	}
+	d, err := time.ParseDuration(f.Automation.WikiFallbackAfter)
+	if err != nil || d < 0 {
+		return 0, false, fmt.Errorf("automation.wiki_fallback_after %q: want a duration like 48h, or off", f.Automation.WikiFallbackAfter)
+	}
+	return d, true, nil
 }
 
 // approvalLead is automation.approval_lead, defaulting to 12 hours.
@@ -58,6 +76,7 @@ type reconciler struct {
 	fetchWiki func(episode int) (episodePlan, error)
 	sources   map[int]string // each imported episode's source (survivor, wiki, manual)
 	replace   bool           // `episode import --replace`: redo an episode imported from the wiki or by hand
+	synced    *syncedSeason  // the stored config the job runs, compared with the image's season file
 }
 
 func (r *reconciler) logf(format string, args ...any) {
@@ -136,12 +155,14 @@ func (r *reconciler) imports() (map[int][]int, error) {
 	return done, nil
 }
 
-// importResults imports each aired episode (from from_week on) once survivoR has it complete. While
-// survivoR is behind, a complete Survivor wiki episode is imported instead (admins are told), and survivoR
-// replaces it once it has the episode, DMing admins if that changed any boot or points. Missing results past
-// the file's due time, holds, and conflicts become one-time admin alerts.
+// importResults imports each aired episode (from from_week on) once survivoR has it complete. If survivoR
+// is still behind wiki_fallback_after (48h) after air time, the Survivor wiki's results go to the admins as
+// a proposal (one per episode until its results change); survivoR replaces an approved wiki import once it
+// has the episode, DMing admins if that changed any boot or points. Missing results past the file's due
+// time, holds, and conflicts become one-time admin alerts.
 func (r *reconciler) importResults(done map[int][]int) error {
-	var errs []error
+	wikiAfter, wikiOn, err := wikiFallbackAfter(r.f) // a bad value turns the fallback off, not survivoR imports
+	errs := []error{err}
 	for ep := max(1, r.f.Automation.FromWeek); ep <= len(r.airs); ep++ {
 		_, imported := done[ep]
 		if imported && r.sources[ep] != "wiki" || r.now.Before(r.airs[ep-1].Add(3*time.Hour)) {
@@ -163,25 +184,20 @@ func (r *reconciler) importResults(done map[int][]int) error {
 		switch {
 		case plan.Status != "ready":
 			why := "survivoR: " + plan.Why
-			if r.fetchWiki != nil {
+			if r.fetchWiki != nil && wikiOn && !r.now.Before(r.airs[ep-1].Add(wikiAfter)) {
 				wiki, err := r.fetchWiki(ep)
 				if err != nil {
 					wiki = episodePlan{Status: "unreachable", Why: err.Error()}
 				}
 				r.logf("%s", wiki.describe())
-				if wiki.Status == "ready" && len(wiki.Holds)+len(wiki.Review) == 0 {
-					if err := r.applyPlan(wiki, false); err != nil {
-						errs = append(errs, err)
-						continue
-					}
-					errs = append(errs, r.alertMsg(key+"-survivor-behind", "survivor-behind", map[string]any{"Episode": ep, "Why": plan.Why, "Results": resultLines(wiki), "Week": ep}))
-					continue
-				}
 				switch {
+				case wiki.Status == "ready" && len(wiki.Holds) == 0:
+					errs = append(errs, r.propose(key+"-wiki-import", wiki, plan.Why))
+					continue
 				case wiki.Status != "ready":
 					why += "; Survivor wiki: " + wiki.Why
 				default:
-					why += "; Survivor wiki: needs a decision (" + strings.Join(append(wiki.Holds, wiki.Review...), "; ") + ")"
+					why += "; Survivor wiki: needs a decision (" + strings.Join(wiki.Holds, "; ") + ")"
 				}
 			}
 			due, err := planTime(r.f.Weekly.Results.Due, r.airs[ep-1])
@@ -191,7 +207,7 @@ func (r *reconciler) importResults(done map[int][]int) error {
 		case len(plan.Holds) > 0:
 			errs = append(errs, r.alertMsg(key+"-holds-"+hash8(strings.Join(plan.Holds, "\n")), "holds", map[string]any{"Episode": ep, "Holds": plan.Holds, "Season": r.f.Season, "Week": ep}))
 		case len(plan.Review) > 0:
-			if err := r.propose(key+"-import", plan); err != nil {
+			if err := r.propose(key+"-import", plan, ""); err != nil {
 				errs = append(errs, err)
 			}
 		default:
@@ -203,9 +219,10 @@ func (r *reconciler) importResults(done map[int][]int) error {
 	return errors.Join(errs...)
 }
 
-// propose DMs admins the exact import for an episode that needs judgment (like two people leaving);
-// replying "yes" records it. If survivoR changes before then, the alert is replaced and the old yes refused.
-func (r *reconciler) propose(key string, plan episodePlan) error {
+// propose DMs admins the exact import for an episode that needs judgment (like two people leaving, or wiki
+// results while survivoR is behind: behind says why); replying "yes" records it. The server re-DMs only when
+// the results change, and then refuses the old yes.
+func (r *reconciler) propose(key string, plan episodePlan, behind string) error {
 	body, err := r.importRequest(plan, false)
 	if err != nil {
 		return err
@@ -230,7 +247,11 @@ func (r *reconciler) propose(key string, plan episodePlan) error {
 		}
 		champs = append(champs, win{Winners: strings.Join(names, ", "), Kind: ch.Kind})
 	}
-	text, err := r.tmpl.render("messages/import-proposal.md", map[string]any{"Episode": plan.Episode, "Revision": shortRev(plan.Revision),
+	source, rev := "survivoR", shortRev(plan.Revision)
+	if wikiRev, ok := strings.CutPrefix(plan.Revision, "wiki:"); ok {
+		source, rev = "Survivor wiki", "rev "+wikiRev
+	}
+	text, err := r.tmpl.render("messages/import-proposal.md", map[string]any{"Episode": plan.Episode, "Revision": rev, "Source": source, "Behind": behind,
 		"Review": plan.Review, "Boots": boots, "Challenges": wins, "Champions": champs, "Week": plan.Episode})
 	if err != nil {
 		return err
