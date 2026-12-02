@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +30,24 @@ type automationConfig struct {
 	NudgeAt  string `yaml:"nudge_at"`  // daily reminder time, ET "15:04" (default 10:00)
 	// ApprovalLead is how long before a scores post's time its approval DM goes out (a Go duration, default 12h).
 	ApprovalLead string `yaml:"approval_lead"`
+	// WikiFallbackAfter is how long after air time, with survivoR still incomplete, the job proposes the
+	// Survivor wiki's results for approval (a Go duration, default 48h; "off" turns it off).
+	WikiFallbackAfter string `yaml:"wiki_fallback_after"`
+}
+
+// wikiFallbackAfter is automation.wiki_fallback_after, defaulting to 48 hours; on is false for "off".
+func wikiFallbackAfter(f seasonFile) (after time.Duration, on bool, err error) {
+	switch f.Automation.WikiFallbackAfter {
+	case "":
+		return 48 * time.Hour, true, nil
+	case "off":
+		return 0, false, nil
+	}
+	d, err := time.ParseDuration(f.Automation.WikiFallbackAfter)
+	if err != nil || d < 0 {
+		return 0, false, fmt.Errorf("automation.wiki_fallback_after %q: want a duration like 48h, or off", f.Automation.WikiFallbackAfter)
+	}
+	return d, true, nil
 }
 
 // approvalLead is automation.approval_lead, defaulting to 12 hours.
@@ -58,6 +78,7 @@ type reconciler struct {
 	fetchWiki func(episode int) (episodePlan, error)
 	sources   map[int]string // each imported episode's source (survivor, wiki, manual)
 	replace   bool           // `episode import --replace`: redo an episode imported from the wiki or by hand
+	synced    *syncedSeason  // the stored config the job runs, compared with the image's season file
 }
 
 func (r *reconciler) logf(format string, args ...any) {
@@ -136,12 +157,14 @@ func (r *reconciler) imports() (map[int][]int, error) {
 	return done, nil
 }
 
-// importResults imports each aired episode (from from_week on) once survivoR has it complete. While
-// survivoR is behind, a complete Survivor wiki episode is imported instead (admins are told), and survivoR
-// replaces it once it has the episode, DMing admins if that changed any boot or points. Missing results past
-// the file's due time, holds, and conflicts become one-time admin alerts.
+// importResults imports each aired episode (from from_week on) once survivoR has it complete. If survivoR
+// is still behind wiki_fallback_after (48h) after air time, the Survivor wiki's results go to the admins as
+// a proposal (one per episode until its results change); survivoR replaces an approved wiki import once it
+// has the episode, DMing admins if that changed any boot or points. Missing results past the file's due
+// time, holds, and conflicts become one-time admin alerts.
 func (r *reconciler) importResults(done map[int][]int) error {
-	var errs []error
+	wikiAfter, wikiOn, err := wikiFallbackAfter(r.f) // a bad value turns the fallback off, not survivoR imports
+	errs := []error{err}
 	for ep := max(1, r.f.Automation.FromWeek); ep <= len(r.airs); ep++ {
 		_, imported := done[ep]
 		if imported && r.sources[ep] != "wiki" || r.now.Before(r.airs[ep-1].Add(3*time.Hour)) {
@@ -163,25 +186,20 @@ func (r *reconciler) importResults(done map[int][]int) error {
 		switch {
 		case plan.Status != "ready":
 			why := "survivoR: " + plan.Why
-			if r.fetchWiki != nil {
+			if r.fetchWiki != nil && wikiOn && !r.now.Before(r.airs[ep-1].Add(wikiAfter)) {
 				wiki, err := r.fetchWiki(ep)
 				if err != nil {
 					wiki = episodePlan{Status: "unreachable", Why: err.Error()}
 				}
 				r.logf("%s", wiki.describe())
-				if wiki.Status == "ready" && len(wiki.Holds)+len(wiki.Review) == 0 {
-					if err := r.applyPlan(wiki, false); err != nil {
-						errs = append(errs, err)
-						continue
-					}
-					errs = append(errs, r.alertMsg(key+"-survivor-behind", "survivor-behind", map[string]any{"Episode": ep, "Why": plan.Why, "Results": resultLines(wiki), "Week": ep}))
-					continue
-				}
 				switch {
+				case wiki.Status == "ready" && len(wiki.Holds) == 0:
+					errs = append(errs, r.propose(key+"-wiki-import", wiki, plan.Why))
+					continue
 				case wiki.Status != "ready":
 					why += "; Survivor wiki: " + wiki.Why
 				default:
-					why += "; Survivor wiki: needs a decision (" + strings.Join(append(wiki.Holds, wiki.Review...), "; ") + ")"
+					why += "; Survivor wiki: needs a decision (" + strings.Join(wiki.Holds, "; ") + ")"
 				}
 			}
 			due, err := planTime(r.f.Weekly.Results.Due, r.airs[ep-1])
@@ -191,7 +209,7 @@ func (r *reconciler) importResults(done map[int][]int) error {
 		case len(plan.Holds) > 0:
 			errs = append(errs, r.alertMsg(key+"-holds-"+hash8(strings.Join(plan.Holds, "\n")), "holds", map[string]any{"Episode": ep, "Holds": plan.Holds, "Season": r.f.Season, "Week": ep}))
 		case len(plan.Review) > 0:
-			if err := r.propose(key+"-import", plan); err != nil {
+			if err := r.propose(key+"-import", plan, ""); err != nil {
 				errs = append(errs, err)
 			}
 		default:
@@ -203,9 +221,10 @@ func (r *reconciler) importResults(done map[int][]int) error {
 	return errors.Join(errs...)
 }
 
-// propose DMs admins the exact import for an episode that needs judgment (like two people leaving);
-// replying "yes" records it. If survivoR changes before then, the alert is replaced and the old yes refused.
-func (r *reconciler) propose(key string, plan episodePlan) error {
+// propose DMs admins the exact import for an episode that needs judgment (like two people leaving, or wiki
+// results while survivoR is behind: behind says why); replying "yes" records it. The server re-DMs only when
+// the results change, and then refuses the old yes.
+func (r *reconciler) propose(key string, plan episodePlan, behind string) error {
 	body, err := r.importRequest(plan, false)
 	if err != nil {
 		return err
@@ -230,7 +249,11 @@ func (r *reconciler) propose(key string, plan episodePlan) error {
 		}
 		champs = append(champs, win{Winners: strings.Join(names, ", "), Kind: ch.Kind})
 	}
-	text, err := r.tmpl.render("messages/import-proposal.md", map[string]any{"Episode": plan.Episode, "Revision": shortRev(plan.Revision),
+	source, rev := "survivoR", shortRev(plan.Revision)
+	if wikiRev, ok := strings.CutPrefix(plan.Revision, "wiki:"); ok {
+		source, rev = "Survivor wiki", "rev "+wikiRev
+	}
+	text, err := r.tmpl.render("messages/import-proposal.md", map[string]any{"Episode": plan.Episode, "Revision": rev, "Source": source, "Behind": behind,
 		"Review": plan.Review, "Boots": boots, "Challenges": wins, "Champions": champs, "Week": plan.Episode})
 	if err != nil {
 		return err
@@ -539,7 +562,7 @@ func (r *reconciler) run() error {
 			err = lerr
 		}
 	}
-	errs = append(errs, err)
+	errs = append(errs, err, r.checkSeasonFile())
 	done, err := r.imports()
 	if err != nil {
 		return errors.Join(append(errs, err)...)
@@ -553,6 +576,61 @@ func (r *reconciler) run() error {
 	errs = append(errs, r.queueDiscussions())
 	errs = append(errs, r.nudge())
 	return errors.Join(errs...)
+}
+
+// bakedSeasons is seasons/ inside the probst image, which is rebuilt from main whenever seasons/ changes.
+var bakedSeasons = "/app/seasons"
+
+// checkSeasonFile DMs the admins (once per file version) when the image's season file for this instance,
+// i.e. main's, differs from the synced config the job runs: what changed, anything that would make `season
+// sync` refuse, and the command to apply it. It stays in the daily reminder until synced. The DM uses the
+// new file's templates, so a template added in the same change already works.
+func (r *reconciler) checkSeasonFile() error {
+	if r.synced == nil {
+		return nil
+	}
+	files, err := filepath.Glob(filepath.Join(bakedSeasons, "*.yaml"))
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file) // #nosec G304 -- the image's own seasons directory
+		if err != nil {
+			return err
+		}
+		f, err := parseSeason(raw, file)
+		if err != nil {
+			r.logf("skipping %s: %v", file, err)
+			continue
+		}
+		if f.Instance != r.f.Instance {
+			continue
+		}
+		set, err := seasonTemplates(file, f)
+		if err != nil {
+			return err
+		}
+		tmpl := set.bundle()
+		if string(raw) == r.synced.SeasonYAML && tmpl == r.synced.ScoresTemplate {
+			return nil
+		}
+		_, airs, err := expandSeason(f, r.now)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		diffs, err := seasonDiff(r.ctx, r.call, f, airs)
+		if err != nil {
+			return err
+		}
+		name := "seasons/" + filepath.Base(file)
+		text, err := set.render("messages/season-file-changed.md", map[string]any{"File": name, "Revision": r.synced.Revision,
+			"Changes": seasonChanges(r.synced.SeasonYAML, r.synced.ScoresTemplate, string(raw), tmpl), "Refused": capLines(episodeConflicts(diffs), 5)})
+		if err != nil {
+			return err
+		}
+		return r.alert(fmt.Sprintf("s%d-season-file-%s", r.f.Season, hash8(string(raw)+"\x00"+tmpl)), text)
+	}
+	return nil
 }
 
 // nudge sends one daily DM, from nudge_at ET, listing every issue still open on that run. Issues are
@@ -611,6 +689,7 @@ func newSyncedReconciler(c *cobra.Command, call apiCall, instance string) (*reco
 	}
 	r, err := newReconcilerFor(c, call, f, tmpl)
 	if err == nil {
+		r.synced = cfg
 		r.logf("season config revision %s (synced %s)", cfg.Revision, cfg.UpdatedAt.In(eastern()).Format("Jan 2 3:04pm"))
 	}
 	return r, err

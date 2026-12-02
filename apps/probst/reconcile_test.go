@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func (s *fakeSeason) call(_ context.Context, method, path string, body, out any)
 			break
 		}
 		set(map[string]any{"status": "applied"})
-	case method == "GET" && path == "/instances/x":
+	case method == "GET" && strings.Count(path, "/") == 2: // the instance (r.path or seasonDiff's own)
 		set(map[string]any{"episodes": []map[string]any{{"episode_number": 3, "airs_at": "2026-10-08T00:00:00Z"}}})
 	case method == "PUT" && strings.Contains(path, "/admin-alerts/"):
 		key := path[strings.LastIndex(path, "/")+1:]
@@ -376,8 +377,9 @@ func TestApprovalLead(t *testing.T) {
 	}
 }
 
-// While survivoR is behind, a complete wiki episode is imported (admins told); survivoR later replaces it,
-// and a change DMs a score update.
+// While survivoR is behind, the wiki's results go to the admins as a proposal, only from
+// wiki_fallback_after (48h) after air time and once per episode; an approved wiki import is replaced by
+// survivoR's once it catches up, and a change DMs a score update.
 func TestReconcileWikiFallback(t *testing.T) {
 	f, err := loadSeasonFile("testdata/season-brainland.yaml")
 	if err != nil {
@@ -393,6 +395,7 @@ func TestReconcileWikiFallback(t *testing.T) {
 	boot := []planBoot{{Name: "Kyle Ostwald", ContestantID: "k", Position: 19, Result: "1st voted out"}}
 	wiki := episodePlan{Episode: 3, Revision: "wiki:9", Status: "ready", Boots: boot,
 		Challenges: []planChallenge{{Key: "wiki-ep3-c1-immunity", Kind: "immunity", Tribes: []string{"Toka"}, Label: "challenge 1"}}}
+	wikiReads := 0
 	var out bytes.Buffer
 	r := &reconciler{ctx: context.Background(), call: fake.call, f: f, airs: airs, tmpl: mustTemplates(t, "testdata/templates"), out: &out, path: "/instances/x",
 		fetchPlan: func(ep int) (episodePlan, error) {
@@ -405,6 +408,7 @@ func TestReconcileWikiFallback(t *testing.T) {
 			if ep != 3 {
 				return episodePlan{Episode: ep, Status: "incomplete", Why: "no page"}, nil
 			}
+			wikiReads++
 			return wiki, nil
 		}}
 	run := func(now string) {
@@ -415,21 +419,166 @@ func TestReconcileWikiFallback(t *testing.T) {
 			t.Fatalf("%s: %v\n%s", now, err, out.String())
 		}
 	}
-	run("2026-10-08 12:00")
-	if len(fake.imported) != 1 || fake.imported[0]["source"] != "wiki" || fake.imported[0]["replace"] != nil ||
-		!strings.Contains(fake.alerts["s51-ep3-survivor-behind"], "Toka won immunity") {
-		t.Fatalf("wiki import: %v %v", fake.imported, fake.alerts)
+	// Ep 3 aired Wed Oct 7 8pm. Before 48h the wiki isn't read at all.
+	run("2026-10-09 19:55")
+	if wikiReads != 0 || len(fake.imported) != 0 {
+		t.Fatalf("wiki read before the delay: %d %v", wikiReads, fake.imported)
 	}
-	// survivoR still behind: nothing more. Then it catches up with a different winner: replace + DM.
-	run("2026-10-09 12:00")
+	// From 48h: a proposal (not an import) with exactly what will be recorded, kept to one per episode.
+	run("2026-10-09 20:00")
+	action := fake.actions["s51-ep3-wiki-import"]
+	body := fake.alerts["s51-ep3-wiki-import"]
+	if len(fake.imported) != 0 || action["kind"] != "episode_import" || action["payload"].(map[string]any)["source"] != "wiki" ||
+		!strings.Contains(body, "Survivor wiki rev 9") || !strings.Contains(body, "Toka won immunity") || !strings.Contains(body, "Kyle Ostwald: place 19") {
+		t.Fatalf("wiki proposal: %v %v\n%s", fake.imported, action, body)
+	}
+	first, _ := json.Marshal(action)
+	run("2026-10-09 20:05")
+	again, _ := json.Marshal(fake.actions["s51-ep3-wiki-import"])
+	n := 0
+	for k := range fake.alerts {
+		if strings.Contains(k, "wiki") {
+			n++
+		}
+	}
+	if n != 1 || string(first) != string(again) || len(fake.imported) != 0 {
+		t.Fatalf("re-proposed: %d keys, %s vs %s", n, first, again)
+	}
+	// It's an open issue for the daily reminder.
+	run("2026-10-10 10:00")
+	if !strings.Contains(fake.alerts["s51-nudge-2026-10-10"], "Survivor wiki rev 9") {
+		t.Fatalf("nudge: %q", fake.alerts["s51-nudge-2026-10-10"])
+	}
+	// An admin approves it (the server records the wiki import); then survivoR catches up with a different
+	// winner: replace + DM.
+	fake.imports[3], fake.sources = []int{19}, map[int]string{3: "wiki"}
 	survivor = episodePlan{Episode: 3, Revision: "abc", Status: "ready", Boots: boot,
 		Challenges: []planChallenge{{Key: "survivor-ep3-c5-immunity", Kind: "immunity", Tribes: []string{"Savu"}, Label: "challenge 5"}}}
-	run("2026-10-09 12:05")
-	if len(fake.imported) != 2 || fake.imported[1]["replace"] != true || !strings.Contains(fake.alerts["s51-ep3-score-update"], "Savu won immunity") {
+	run("2026-10-10 12:05")
+	if len(fake.imported) != 1 || fake.imported[0]["replace"] != true || !strings.Contains(fake.alerts["s51-ep3-score-update"], "Savu won immunity") {
 		t.Fatalf("replace: %v %v", fake.imported, fake.alerts)
 	}
-	run("2026-10-09 12:10") // now survivoR's: never re-imported
-	if len(fake.imported) != 2 {
+	run("2026-10-10 12:10") // now survivoR's: never re-imported
+	if len(fake.imported) != 1 {
 		t.Fatal("re-imported a survivoR episode")
+	}
+}
+
+// The wiki is only a fallback: a complete survivoR episode is imported without reading it, and "off" never reads it.
+func TestReconcileWikiFallbackOnlyWhenBehind(t *testing.T) {
+	f, err := loadSeasonFile("testdata/season-brainland.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, airs, err := expandSeason(f, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, after string
+		survivor    episodePlan
+		imported    int
+	}{
+		{"survivoR complete", "", episodePlan{Episode: 3, Revision: "abc", Status: "ready", Boots: []planBoot{{Name: "Kyle Ostwald", ContestantID: "k", Position: 19}}}, 1},
+		{"off", "off", episodePlan{Episode: 3, Status: "incomplete", Why: "no challenges"}, 0},
+		{"short delay", "6h", episodePlan{Episode: 3, Status: "incomplete", Why: "no challenges"}, 0},
+	} {
+		fake := &fakeSeason{t: t, imports: map[int][]int{}, alerts: map[string]string{}, actions: map[string]map[string]any{}, posts: map[string]map[string]any{},
+			games: []liveGame{{Type: "press_the_button", Episode: 3}}}
+		f.Automation.WikiFallbackAfter = tc.after
+		wikiReads := 0
+		r := &reconciler{ctx: context.Background(), call: fake.call, f: f, airs: airs, tmpl: mustTemplates(t, "testdata/templates"), out: io.Discard, path: "/instances/x",
+			fetchPlan: func(ep int) (episodePlan, error) {
+				if ep != 3 {
+					return episodePlan{Episode: ep, Status: "absent"}, nil
+				}
+				return tc.survivor, nil
+			},
+			fetchWiki: func(ep int) (episodePlan, error) {
+				if ep == 3 {
+					wikiReads++
+				}
+				return episodePlan{Episode: ep, Status: "incomplete", Why: "no page"}, nil
+			}}
+		r.now, _ = time.ParseInLocation("2006-01-02 15:04", "2026-10-08 06:00", eastern()) // 10h after Ep 3
+		if err := r.run(); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		want := 0
+		if tc.after == "6h" {
+			want = 1
+		}
+		if wikiReads != want || len(fake.imported) != tc.imported {
+			t.Errorf("%s: %d wiki reads, %d imports", tc.name, wikiReads, len(fake.imported))
+		}
+	}
+	f.Automation.WikiFallbackAfter = "soon"
+	if _, _, err := wikiFallbackAfter(f); err == nil {
+		t.Error("bad wiki_fallback_after accepted")
+	}
+}
+
+// The job DMs admins once per version when main's season file (baked into the image) differs from the
+// synced config, and never when they match.
+func TestReconcileSeasonFile(t *testing.T) {
+	defer func(d string) { bakedSeasons = d }(bakedSeasons)
+	bakedSeasons = "testdata"
+	raw, err := os.ReadFile("testdata/season-brainland.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parseSeason(raw, "brainland")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, airs, err := expandSeason(f, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := mustTemplates(t, "testdata/templates")
+	fake := &fakeSeason{t: t, imports: map[int][]int{}, alerts: map[string]string{}, actions: map[string]map[string]any{}, posts: map[string]map[string]any{},
+		games: []liveGame{{Type: "press_the_button", Episode: 3}}}
+	synced := &syncedSeason{SeasonYAML: string(raw), ScoresTemplate: tmpl.bundle(), Revision: "r1"}
+	r := &reconciler{ctx: context.Background(), call: fake.call, f: f, airs: airs, tmpl: tmpl, out: io.Discard, path: "/instances/x", synced: synced,
+		fetchPlan: func(ep int) (episodePlan, error) { return episodePlan{Episode: ep, Status: "absent"}, nil }}
+	run := func(now string) []string {
+		t.Helper()
+		r.now, _ = time.ParseInLocation("2006-01-02 15:04", now, eastern())
+		if err := r.run(); err != nil {
+			t.Fatalf("%s: %v", now, err)
+		}
+		var keys []string
+		for k := range fake.alerts {
+			if strings.Contains(k, "season-file") {
+				keys = append(keys, k)
+			}
+		}
+		return keys
+	}
+	if keys := run("2026-10-08 09:00"); len(keys) != 0 {
+		t.Fatalf("alerted with no difference: %v", keys)
+	}
+	synced.SeasonYAML = strings.Replace(string(raw), "from_week: 3", "from_week: 2", 1)
+	synced.ScoresTemplate = strings.Replace(synced.ScoresTemplate, "This will record:", "Records:", 1)
+	run("2026-10-08 09:05")
+	keys := run("2026-10-08 09:10")
+	if len(keys) != 1 {
+		t.Fatalf("want one DM per version: %v", keys)
+	}
+	body := fake.alerts[keys[0]]
+	for _, want := range []string{"- from_week: 2", "+ from_week: 3", "template messages/import-proposal.md changed", "Episode 1: missing live",
+		"probst season sync seasons/season-brainland.yaml --yes", "revision r1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("DM missing %q:\n%s", want, body)
+		}
+	}
+	if run("2026-10-08 10:00"); !strings.Contains(fake.alerts["s51-nudge-2026-10-08"], "differs from the season config") {
+		t.Errorf("not in the nudge: %q", fake.alerts["s51-nudge-2026-10-08"])
+	}
+	// Kill switch: nothing.
+	r.f.Automation.Enabled = false
+	delete(fake.alerts, keys[0])
+	if keys := run("2026-10-08 10:30"); len(keys) != 0 {
+		t.Fatalf("ran while disabled: %v", keys)
 	}
 }

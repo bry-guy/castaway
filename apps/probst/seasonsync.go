@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -79,15 +80,7 @@ func syncSeason(c *cobra.Command, call apiCall, file string, yes bool) error {
 	if err != nil {
 		return fmt.Errorf("compare with live instance: %w", err)
 	}
-	// Episodes must agree (the job dates everything from them); live-only posts, like held scores drafts,
-	// are the job's own work and don't block.
-	var conflicts []string
-	for _, d := range diffs {
-		if strings.HasPrefix(d, "Episode ") {
-			conflicts = append(conflicts, d)
-		}
-	}
-	if len(conflicts) > 0 {
+	if conflicts := episodeConflicts(diffs); len(conflicts) > 0 {
 		return fmt.Errorf("the live episodes differ from %s; fix the file or the live schedule first:\n  %s", a[0], strings.Join(conflicts, "\n  "))
 	}
 	cur, err := getSeasonConfig(c.Context(), call, f.Instance)
@@ -102,7 +95,10 @@ func syncSeason(c *cobra.Command, call apiCall, file string, yes bool) error {
 			return nil
 		}
 		base = cur.Revision
-		fmt.Fprintf(out, "Replaces revision %s (synced %s by %s).\n", cur.Revision, cur.UpdatedAt.In(eastern()).Format("Jan 2 3:04pm"), cur.UpdatedBy)
+		fmt.Fprintf(out, "Replaces revision %s (synced %s by %s):\n", cur.Revision, cur.UpdatedAt.In(eastern()).Format("Jan 2 3:04pm"), cur.UpdatedBy)
+		for _, ch := range seasonChanges(cur.SeasonYAML, cur.ScoresTemplate, string(raw), tmpl) {
+			fmt.Fprintln(out, "  "+ch)
+		}
 	} else {
 		fmt.Fprintln(out, "First sync for this instance.")
 	}
@@ -164,4 +160,77 @@ func fixEpisodes(c *cobra.Command, call apiCall, file string, yes bool) error {
 	}
 	fmt.Fprintf(out, "Set %d live episodes to the file's schedule.\n", res.Changed)
 	return nil
+}
+
+// episodeConflicts are the seasonDiff lines that block a sync: episodes must agree (the job dates everything
+// from them); live-only posts, like held scores drafts, are the job's own work and don't block.
+func episodeConflicts(diffs []string) []string {
+	var conflicts []string
+	for _, d := range diffs {
+		if strings.HasPrefix(d, "Episode ") {
+			conflicts = append(conflicts, d)
+		}
+	}
+	return conflicts
+}
+
+// seasonChanges summarizes how a season file and its template bundle differ from the synced copy: changed
+// YAML lines (- old, + new) and changed template names, capped so it fits an admin DM.
+func seasonChanges(oldYAML, oldTmpl, newYAML, newTmpl string) []string {
+	var out []string
+	lines := func(a, b string, sign string) {
+		in := map[string]bool{}
+		for _, l := range strings.Split(b, "\n") {
+			in[strings.TrimSpace(l)] = true
+		}
+		for _, l := range strings.Split(a, "\n") {
+			if l = strings.TrimSpace(l); l != "" && !in[l] {
+				out = append(out, sign+" "+l)
+			}
+		}
+	}
+	lines(oldYAML, newYAML, "-")
+	lines(newYAML, oldYAML, "+")
+	oldSet, _ := parseBundle(oldTmpl) // an unreadable old bundle counts as empty: every template shows as added
+	newSet, _ := parseBundle(newTmpl)
+	names := map[string]bool{}
+	for n := range oldSet {
+		names[n] = true
+	}
+	for n := range newSet {
+		names[n] = true
+	}
+	sorted := make([]string, 0, len(names))
+	for n := range names {
+		sorted = append(sorted, n)
+	}
+	sort.Strings(sorted)
+	for _, n := range sorted {
+		o, inOld := oldSet[n]
+		nw, inNew := newSet[n]
+		switch {
+		case !inOld:
+			out = append(out, "template "+n+" added")
+		case !inNew:
+			out = append(out, "template "+n+" removed")
+		case o != nw:
+			out = append(out, "template "+n+" changed")
+		}
+	}
+	return capLines(out, 12)
+}
+
+// capLines keeps the first n lines, each at most 100 characters, and says how many were left out.
+func capLines(lines []string, n int) []string {
+	var out []string
+	for i, l := range lines {
+		if i == n {
+			return append(out, fmt.Sprintf("… and %d more", len(lines)-n))
+		}
+		if r := []rune(l); len(r) > 100 {
+			l = string(r[:99]) + "…"
+		}
+		out = append(out, l)
+	}
+	return out
 }
