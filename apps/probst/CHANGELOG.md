@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Reconcile wiki fallback is now a proposal: only if survivoR still isn't complete `automation.wiki_fallback_after` (default `48h`, `off` disables) after air time does the job build the import from the Survivor wiki, and it DMs it to the admins for a "yes" instead of recording it (one DM per episode unless the wiki's results change). The `survivor-behind` message is gone; `import-proposal.md` takes `Source` and `Behind`.
+- Reconcile notices when the image's season file (main's `seasons/`) differs from the synced config and DMs the admins the changes, any sync refusal and the `probst season sync` command (`messages/season-file-changed.md`), once per file version and in the daily reminder until synced. `season sync`'s dry run lists the same changes.
 - Wiki imports give a team's reward ("Purple Team (Devin, Eric, ...)") to its members. `probst episode import N --replace` redoes an episode imported from the wiki or by hand, e.g. after a wiki fix.
 - Wiki imports read a non-vote "ELIMINATED" exit (Season 51 Ep 9, Lewis's lost Do or Die coin flip), count "9th & 10th Voted Out" as two exits, and skip the episode guide's "Eliminated" header, so places come out right.
 

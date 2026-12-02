@@ -13,3 +13,5 @@
 - Defer generic gameplay CRUD.
 - Run the weekly loop from the season schedule: set tribes per episode, record immunity/reward winners, and open, import (from a Discord thread), hand-enter, and resolve the Wordle; every write previews unless `--yes`.
 - Print the weekly scores post (`recap`): spoilered boots, biggest gainer/loser since the last recap, and the leaderboard.
+- The scheduled reconcile job records nothing big without an admin "yes": when survivoR is still incomplete `automation.wiki_fallback_after` (default 48h) after an episode airs, it proposes the Survivor wiki's import to the admins, once per episode unless the results change; survivoR later replaces an approved wiki import.
+- The job notices when main's season file (baked into its image) differs from the synced season config and tells the admins what changed, whether sync would refuse, and how to sync, once per file version.
