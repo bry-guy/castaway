@@ -3,8 +3,9 @@
 // the beach, looking out to sea at a board hanging in front of you on two ropes, a ball on it and a hole near
 // each end. The ropes run down to your hands: each thumb holds one rope's grip at the bottom of the screen, and
 // pulling a grip down raises that end of the board; let go and that rope goes slack and its end drops. The phone
-// is your balance: hold it still and level. Wind and wobble lean you over (the whole view tilts), rolling the
-// phone counters it, and too far a lean is a fall off the beam. Every lean drags the ropes (your hands move with
+// is your balance: your lean follows the phone's roll in the screen plane directly (GAIN times it), plus the wind's
+// push on your body; the whole view tilts with it, and too far a lean is a fall off the beam. The ball waits locked
+// in the board's middle until both ropes are held and you've found level for a moment. Every lean drags the ropes (your hands move with
 // you) and tips the board, and a jerky phone jostles the ball. Ball in a hole, or a fall, ends the run. Every
 // 30 s a new stage makes the ropes touchier, the lean drag stronger and the wind gustier. The wind comes from a
 // seeded timeline indexed by run time, so everyone on the same seed gets the same gusts; a flag on the beach and
@@ -19,11 +20,11 @@ const SLACK_V = 1.2;           // how fast a slack end drops (m/s)
 const MAX_BOARD = 20 * DEG;    // the board's tilt, at most
 const BALL_G = 3.0;            // the ball's pull along a tilted board, g·sin(tilt) slowed down (m/s²)
 const ROLL = 0.25;             // rolling friction (1/s): it coasts, so a late correction overshoots
-const INSTAB = 0.7;            // the lean slowly falls away from upright (1/s²): a still phone needs only small corrections
-const LEAN_DAMP = 1.6;         // (1/s)
-const CTRL = 2.0;              // how hard a rolled phone pushes the lean back (1/s² per radian)
-const WOBBLE = 0.05;           // a steady sway that keeps nudging you (1/s²)
-const LEAN0 = 0.8 * DEG;       // the lean at the start, either way
+const GAIN = 2.5;              // your lean per unit of phone roll: holding a phone upright is easy, so it's magnified
+const LEAN_TAU = 0.08;         // a light smoothing of the lean (s), so it isn't jittery
+const WOBBLE = 0.6 * DEG;      // a gentle sway in your stance
+const GYRO_TAU = 2;            // the gyro's roll is pulled toward the gravity roll over this long (s), to cancel drift
+const LEVEL_S = 3;             // the start gate: seconds to find level, both ropes held, before the ball is released
 const FALL_LEAN = 20 * DEG;    // past this you fall off the beam
 const JOLT_MIN = 0.6, JOLT = 0.12; // phone roll faster than this (rad/s) jostles the ball: m/s² per rad/s over it
 const MAX_TILT = 30 * DEG, DEAD = 0.5 * DEG; // phone roll used, and ignored jitter
@@ -37,7 +38,8 @@ const MILD = 0.3, MILD_EVERY = 3.5;     // mild gusts' peak (×0.6–1) and mean
 const BIG = 1.0, BIG_AFTER = 45, BIG_EVERY = 20, BIG_CHANCE = 0.4; // big gusts: peak (×0.85–1.15), and their chance per BIG_EVERY s window in stage 2
 const BIG_RISE = 1.6;                   // seconds a big gust takes to build (and to die away)
 const WIND_STAGES = 6;                  // the wind stops getting worse after this stage
-const WIND_LEAN = 0.32;                 // how hard the wind pushes your lean (1/s² per unit)
+const PUSH = 22 * DEG;                  // how far the wind pushes your body over (rad per unit, once it has built up)
+const BODY_W = 2.5, BODY_Z = 0.8;       // your body's sway under the wind: natural frequency (rad/s) and damping
 const WIND_BALL = 0.07, BALL_LAG = 0.7; // its push on the ball (m/s² per unit), built up over BALL_LAG s: the ball is heavy
 const WARN = 0.6;                       // the flag and streaks show the wind this many seconds early
 const DEBUG = location.search.includes("debug");
@@ -80,7 +82,16 @@ function windAt(ev, t) { // the gusts overlapping t, each eased in and out
 }
 function newState(seed, practice) {
   const r = mulberry32(seed + 1);
-  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: (r() < 0.5 ? -1 : 1) * LEAN0, leanV: 0, t: 0, w: r() * 6, wind: makeWind(seed, practice), wb: 0 };
+  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: 0, leanV: 0, push: 0, pushV: 0, t: 0, w: r() * 6, wind: makeWind(seed, practice), wb: 0 };
+}
+// The phone's roll about the screen normal only: the gyro's rate about it (deg/s, + counter-clockwise, as
+// devicemotion's rotationRate.alpha) integrated, and pulled toward the gravity roll (grav, or null) over GYRO_TAU s
+// to cancel drift. A turn about any other axis moves only the gravity roll, so it only leaks in slowly.
+function fuseRoll(est, rate, grav, dt) {
+  if (est == null) return grav;
+  est -= rate * DEG * dt;
+  if (grav != null) est += Math.atan2(Math.sin(grav - est), Math.cos(grav - est)) * (1 - Math.exp(-dt / GYRO_TAU));
+  return est;
 }
 // The phone's roll in the screen plane, + right side down: the direction of gravity across the screen, from
 // deviceorientation's beta and gamma. Up in the phone's frame is (−sin γ cos β, sin β, cos γ cos β) whatever alpha
@@ -100,18 +111,21 @@ function ends(s, k) { const c = k * s.lean; return { l: s.hL + c, r: s.hR - c };
 function tilt(s, k) { const e = ends(s, k); return Math.max(-MAX_BOARD, Math.min(MAX_BOARD, Math.atan2(e.l - e.r, BOARD_L))); }
 // One step. inp: { pL, pR (pull 0..1, or null when that thumb is off), phi (the phone's roll from level, + is right
 // side down), phiV (how fast it's rolling, rad/s) }. Returns "ball", "ropes" (both let go: the board drops) or
-// "beam" when the run is over, else null.
-function physics(s, inp, dt, stage) {
+// "beam" when the run is over, else null. gated: the start gate, with no wind, the ball held, the clock stopped
+// and nothing ending it.
+function physics(s, inp, dt, stage, gated) {
   const tu = tuning(stage);
   for (const [h, p] of [["hL", inp.pL], ["hR", inp.pR]]) {
     if (p == null) s[h] = Math.max(SLACK_H, s[h] - SLACK_V * dt);
     else s[h] += (ropeTarget(p, tu.sens) - s[h]) * (1 - Math.exp(-ROPE_RESP * dt));
   }
-  const wind = windAt(s.wind, s.t);
+  const wind = gated ? 0 : windAt(s.wind, s.t);
   s.wb += (wind - s.wb) * (1 - Math.exp(-dt / BALL_LAG));
-  const wobble = WOBBLE * (Math.sin(1.3 * s.t + s.w) + 0.7 * Math.sin(2.9 * s.t + 2 * s.w));
-  s.leanV += (INSTAB * Math.sin(s.lean) - LEAN_DAMP * s.leanV + CTRL * inp.phi + WIND_LEAN * wind + wobble) * dt;
-  s.lean += s.leanV * dt;
+  s.pushV += (BODY_W * BODY_W * (PUSH * wind - s.push) - 2 * BODY_Z * BODY_W * s.pushV) * dt; // gusts build and fade
+  s.push += s.pushV * dt;
+  const wobble = gated ? 0 : WOBBLE * (Math.sin(1.3 * s.t + s.w) + 0.7 * Math.sin(2.9 * s.t + 2 * s.w)) / 1.7;
+  s.lean += (GAIN * inp.phi + s.push + wobble - s.lean) * (1 - Math.exp(-dt / LEAN_TAU)); // direct: no spin
+  if (gated) { s.x = 0; s.v = 0; return null; }
   const jolt = Math.max(0, Math.abs(inp.phiV || 0) - JOLT_MIN) * Math.sign(inp.phiV || 0);
   s.v += (BALL_G * Math.sin(tilt(s, tu.k)) - ROLL * s.v + JOLT * jolt + WIND_BALL * s.wb) * dt;
   s.x += s.v * dt;
@@ -141,14 +155,22 @@ addEventListener("resize", resize);
 // world (m, x right of the board's middle, y up from mid-range) → screen, before the view's sway
 const sx = (x) => W / 2 + x * scale, sy = (y) => L.board - (y - RANGE / 2) * scale;
 
-// ---- tilt: the phone's roll in the screen plane (held upright), from deviceorientation, relative to a calibrated
-// "level" (as in Stack 'Em Up), via screenRoll above; near flat it keeps the last.
-let raw = null, cal = 0, fake = null, sensed = false;
+// ---- tilt: the phone's roll about the screen normal, relative to a calibrated "level": the gyro fused with the
+// gravity roll (fuseRoll), or the gravity roll alone (as in Stack 'Em Up) with no gyro or with ?tilt=gravity.
+const GRAVITY_ONLY = new URLSearchParams(location.search).get("tilt") === "gravity";
+let raw = null, cal = 0, fake = null, sensed = false, fused = null, gyroAt = 0;
 addEventListener("deviceorientation", (e) => {
   if (e.beta == null || e.gamma == null) return;
   raw = { b: e.beta * DEG, g: e.gamma * DEG }; sensed = true;
 });
-const roll = () => (raw ? screenRoll(raw.b, raw.g) : null);
+addEventListener("devicemotion", (e) => {
+  const rate = e.rotationRate?.alpha, now = performance.now();
+  if (rate == null || GRAVITY_ONLY) return;
+  const dt = gyroAt ? Math.min(0.1, (now - gyroAt) / 1000) : 0; // not e.interval: its units differ between browsers
+  gyroAt = now; fused = fuseRoll(fused, dt ? rate : 0, raw ? screenRoll(raw.b, raw.g) : null, dt);
+});
+const gyro = () => fused != null && performance.now() - gyroAt < 500;
+const roll = () => (gyro() ? fused : raw ? screenRoll(raw.b, raw.g) : null);
 function level() { const r = roll(); if (r != null) cal = r; }
 function readPhi(prev) {
   if (fake != null) return fake;
@@ -188,7 +210,11 @@ const best = () => +localStorage.getItem(BEST_KEY) || 0;
 function fmt(ms) { const t = Math.max(0, ms) / 1000; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; }
 function pop(text) { const el = $("pop"); el.textContent = text; el.classList.toggle("long", text.length > 12); el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
 // practice gets a fresh random wind each time, so nobody learns the real run's by heart
-function reset(practice) { s = newState(practice ? (Math.random() * 2 ** 32) >>> 0 : SEED, practice); stage = 1; cause = null; ballFall = null; overFor = 0; $("stage").textContent = 1; }
+function reset(practice) { s = newState(practice ? (Math.random() * 2 ** 32) >>> 0 : SEED, practice); stage = 1; cause = null; ballFall = null; overFor = 0; gate = "grab"; gateT = 0; $("stage").textContent = 1; }
+// The start gate, in practice and the real run, and after each practice respawn: "grab" until both ropes are held
+// (letting go goes back to it), then "level" for LEVEL_S s with a dashed true-level line, then null: the ball is
+// released, and in the real run the clock and the wind start from there.
+let gate = "grab", gateT = 0, freedAt = -1e9;
 function hud() { $("time").textContent = fmt(s.t * 1000); $("best").textContent = best() ? fmt(best()) : "–"; }
 const show = (id, on) => $(id).classList.toggle("hidden", !on);
 function menu() { phase = "menu"; reset(true); hud(); show("practicing", false); show("real", false); show("coach", false); show("menu", true); }
@@ -207,7 +233,7 @@ function startRun() {
       n--;
       if (n > 0) { el.textContent = n; return; }
       clearInterval(tick); show("count", false); show("coach", false);
-      reset(false); phase = "run"; pop("Go!");
+      reset(false); phase = "run";
     }, 800);
   }, 1400);
 }
@@ -219,8 +245,8 @@ function over(why) { // the ball falls or you do; in a run the card follows, in 
   pop(why === "beam" ? "Fell off! Back on" : "Dropped! New ball");
   setTimeout(() => {
     if (phase !== "practice") return;
-    if (why === "beam") { s.lean = 0; s.leanV = 0; } else { s.x = 0; s.v = 0; }
-    cause = null; ballFall = null;
+    s.lean = s.leanV = s.push = s.pushV = 0; s.x = 0; s.v = 0;
+    cause = null; ballFall = null; gate = "grab"; gateT = 0;
   }, 900);
 }
 function finish() {
@@ -237,7 +263,15 @@ function finish() {
 // ---- the game step (fixed 240 Hz) ----
 function step(dt) {
   if ((phase === "practice" && !cause) || phase === "run") {
-    const why = physics(s, input(), dt, phase === "run" ? stageOf(s.t) : 1);
+    const inp = input();
+    if (gate) {
+      if (inp.pL == null || inp.pR == null) { gate = "grab"; gateT = 0; }
+      else if (gate === "grab") gate = "level";
+      else if ((gateT += dt) >= LEVEL_S) { gate = null; freedAt = performance.now(); pop("Go!"); navigator.vibrate?.(20); }
+      physics(s, inp, dt, 1, true);
+      return;
+    }
+    const why = physics(s, inp, dt, phase === "run" ? stageOf(s.t) : 1);
     if (phase === "run" && stageOf(s.t) !== stage) {
       stage = stageOf(s.t); $("stage").textContent = stage; pop(`Stage ${stage}: hands down the rope`); navigator.vibrate?.(20);
     }
@@ -381,15 +415,51 @@ function drawStreaks(w, dt) { // more, longer and faster with the wind; none in 
   });
   ctx.globalAlpha = 1;
 }
+// ---- the start gate: red chocks lock the ball in the middle (they drop away on release), and while finding level
+// a dashed line fixed across the screen shows true level: line the horizon up with it ----
+const gating = () => gate && ((phase === "practice" && !cause) || phase === "run");
+function drawLock(f) {
+  const since = (performance.now() - freedAt) / 1000, a = gating() ? 1 : Math.max(0, 1 - since / 0.4);
+  if (!a || ballFall) return;
+  const k = scale, z = 0.022 * k, drop = (1 - a) * 0.05 * k;
+  ctx.globalAlpha = a; ctx.fillStyle = "#c8372d"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+  for (const d of [-1, 1]) {
+    const p = f.at(d * (BALL_R + 0.014), 0), X = sx(p.x), Y = sy(p.y) - DEPTH * k / 2 + drop;
+    ctx.save(); ctx.translate(X, Y); ctx.rotate(f.rot); ctx.beginPath();
+    ctx.moveTo(-d * z * 0.25, 0); ctx.lineTo(d * z * 0.9, 0); ctx.lineTo(d * z * 0.9, -z * 1.1); ctx.lineTo(-d * z * 0.25, -z * 0.35); // a wedge against the ball
+    ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawGate() {
+  const since = (performance.now() - freedAt) / 1000, fade = gating() ? (gate === "level" ? 1 : 0) : Math.max(0, 1 - since / 0.5);
+  const label = gating() ? (gate === "grab" ? "Grab both ropes" : "Keep it level") : null;
+  if (fade > 0) {
+    ctx.globalAlpha = fade; ctx.setLineDash([14, 9]); ctx.lineWidth = 3;
+    ctx.strokeStyle = INK; ctx.beginPath(); ctx.moveTo(0, L.horizon + 1); ctx.lineTo(W, L.horizon + 1); ctx.stroke();
+    ctx.strokeStyle = "#fffbe6"; ctx.lineDashOffset = 0; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, L.horizon); ctx.lineTo(W, L.horizon); ctx.stroke();
+    ctx.setLineDash([]);
+    if (gate === "level") { // how long until the ball goes
+      const w = W * 0.3 * (1 - gateT / LEVEL_S); ctx.fillStyle = "#fffbe6"; ctx.fillRect(W / 2 - w / 2, L.horizon + 30, w, 4);
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (label) {
+    ctx.font = "700 20px Futura, sans-serif"; ctx.textAlign = "center"; ctx.lineJoin = "round";
+    ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.strokeText(label, W / 2, L.horizon - 12);
+    ctx.fillStyle = "#fffbe6"; ctx.fillText(label, W / 2, L.horizon - 12);
+  }
+}
 let frameDt = 0;
 function draw() {
   const b = beach(), t = performance.now() / 1000, f = boardFrame(), seen = windAt(s.wind, s.t + WARN);
   ctx.save(); ctx.translate(L.pivot.x, L.pivot.y); ctx.rotate(-s.lean); ctx.translate(-L.pivot.x, -L.pivot.y);
   ctx.drawImage(b.c, L.pivot.x - b.R, L.pivot.y - b.R, 2 * b.R, 2 * b.R);
-  waves(t); drawFlag(seen, t); drawBoard(f); drawBall(f);
+  waves(t); drawFlag(seen, t); drawBoard(f); drawBall(f); drawLock(f);
   ctx.restore();
   drawStreaks(seen, frameDt);
   drawRopes(f);
+  drawGate();
 }
 
 // ---- coaching: both grips held, the phone still and level ----
@@ -421,7 +491,10 @@ if (!phone && !DEBUG) noGo("Hold the Line needs a phone: your thumbs hold the ro
 $("go").onclick = async () => {
   if (!DEBUG) {
     let answer = "";
-    try { answer = await DeviceOrientationEvent.requestPermission?.(); } catch { answer = "denied"; } // iOS asks; others may just say "prompt"
+    try { // iOS asks (both in the same tap); others may just say "prompt"
+      const asks = [DeviceOrientationEvent.requestPermission?.(), window.DeviceMotionEvent?.requestPermission?.()];
+      answer = (await Promise.all(asks))[0];
+    } catch { answer = "denied"; }
     if (answer === "denied") return noGo("Hold the Line needs motion access. On iPhone: Settings → Apps → Safari → Advanced → Website Data, delete this site, then reopen the game and tap Allow.");
     const t = performance.now();
     while (!sensed && performance.now() - t < 1500) await new Promise((r) => setTimeout(r, 50));
@@ -440,8 +513,9 @@ if (DEBUG) { // desktop testing: arrows tilt the phone a degree at a time; the m
     const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (d) fake = clamp((fake ?? 0) + d * DEG, -MAX_TILT, MAX_TILT);
   });
-  window.__htl = { state: () => ({ phase, stage, cause, ...s, wind: windAt(s.wind, s.t), seed: SEED, lean: s.lean / DEG, phi: phi / DEG }),
-    seek: (t) => { s.t = t; }, // jump the run clock (the wind follows it) tilt: (deg) => { fake = deg == null ? null : deg * DEG; },
+  window.__htl = { state: () => ({ phase, stage, cause, gate, gyro: gyro(), ...s, wind: windAt(s.wind, s.t), seed: SEED, lean: s.lean / DEG, phi: phi / DEG }),
+    seek: (t) => { s.t = t; }, // jump the run clock (the wind follows it)
+    tilt: (deg) => { fake = deg == null ? null : deg * DEG; }, gate: () => [gate, gateT],
     hold: (side, pull) => { thumbs[side] = pull == null ? null : { id: side, y: L.grip.top + pull * (L.grip.bot - L.grip.top) }; }, lean: (deg) => { s.lean = deg * DEG; } };
 }
 resize(); hud(); requestAnimationFrame(frame);
