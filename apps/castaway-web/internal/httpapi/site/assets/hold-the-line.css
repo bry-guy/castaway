@@ -1,6 +1,7 @@
 /* On top of tilt-table.css and stack-em-up.css (portrait, "turn upright" in landscape): the same card, HUD and stamps. */
 .bar { justify-content: center; gap: .8rem; }
-.pop.long { font-size: 1.3rem; }
+.pop.long { font-size: 1.3rem; white-space: normal; width: 90vw; text-align: center; }
+.pop.sky { top: calc(max(.6rem, env(safe-area-inset-top)) + 3.2rem); }
 button.wide { display: block; width: 100%; margin-top: 1rem; padding: .6rem; font-size: 1rem; }
 #real { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); top: calc(max(.4rem, env(safe-area-inset-top)) + 4.4rem); margin: 0; padding: .45rem 1rem; font-size: .85rem; white-space: nowrap; }
 #real:active { transform: translate(calc(-50% + 2px), 2px); }
