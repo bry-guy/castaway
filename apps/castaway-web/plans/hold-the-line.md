@@ -42,13 +42,24 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
 - Ball: rolls along the board under a slowed gravity·sin(tilt) with mild rolling friction, so it coasts and
   overshoots a late correction. Past the inner edge of either hole it drops through: run over ("Ball dropped").
   There are no end rails.
-- Balance (the phone): your lean follows the phone directly, with no spin: lean = 2.5 × the phone's roll (plus a gentle
-  0.6° wobble), lightly smoothed (80 ms); the wind never moves you. Hold the phone still and you stay put; rotate it 4° and the
-  view leans 10°. Your lean tilts the whole view (sky, sea and board sway together, as if your head moved); past
-  20° you fall off the beam: run over. A level bubble shows the phone's roll (its edge is 10° off).
-- Roll reading: rotation about the screen normal only. The gyro's rate about it (`devicemotion`
-  `rotationRate.alpha`) is integrated and pulled toward the gravity roll (the direction of gravity across the
-  screen, from `deviceorientation`'s beta and gamma, as in Stack 'Em Up) over 2 s to cancel drift. A quick turn
+- Balance (the phone): your lean follows the phone directly, with no spin: lean = 2.5 × the phone's roll plus
+  extra gain near level (4.5× at 0, fading to 2.5× by about 8°, odd and monotonic: 1° leans you 4.25°, 4° about
+  13°), plus a gentle 0.6° wobble; the wind never moves you. Hold the phone still and you stay put. Your lean tilts
+  the whole view (sky, sea and board sway together, as if your head moved); past 8° of phone roll (23° of lean)
+  you fall off the beam: run over. A level bubble shows the phone's roll (its edge is 10° off).
+- Smoothing: the roll is read every animation frame, carried forward from the latest gyro sample at its rate, and
+  run through a One Euro filter (cutoff 1.2 Hz at rest, rising 12 Hz per rad/s of speed), with no dead zone: a 9 Hz
+  hand tremor shows at about a quarter of its size, while a 60°/s turn lags about 24 ms.
+- Roll reading: rotation about the screen normal only. The gyro's rate about it (`devicemotion` `rotationRate`) is
+  integrated sample by sample and pulled toward the gravity roll (the direction of gravity across the
+  screen, from `deviceorientation`'s beta and gamma, as in Stack 'Em Up) over 2 s to cancel drift. Which
+  `rotationRate` component is the screen normal differs: the spec says alpha, but WebKit/iOS reports alpha, beta,
+  gamma about x, y, z, so the screen normal is gamma (reading alpha on iOS made pitching the phone lean you). The
+  page starts from gamma on iOS and alpha elsewhere, then checks: each component's rotation is correlated with the
+  gravity roll's change over 0.1 s chunks, and after 15° of roll change the one correlating at 0.8 or better is
+  locked in with its sign (none after 60°: gravity roll alone). Pitching or turning about the vertical barely moves
+  the gravity roll, so it never counts. `?gyro=alpha|beta|gamma` and `?gyrosign=-1` fix the axis and sign, to
+  test on a device. A quick turn
   about the phone's long axis with it tipped back 30° reads 1.8° instead of gravity's 8.5° (a held one leaks in
   over a couple of seconds). With no gyro readings, or with `?tilt=gravity` to compare, it uses the gravity roll
   alone, which ignores turning about the vertical and pitching 60–110° but not turning about the long axis when
@@ -59,10 +70,13 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
 - Wind: a deterministic timeline of gusts made from a seed (mulberry32) and indexed by run time, so everyone on the
   same seed gets exactly the same wind. A scored game's real runs use its row's seed (`data-seed`); free play's
   real run uses `?seed=` or a fixed default. Practice gets a random seed
-  each time so nobody learns the real run's wind by heart. Mild gusts every few seconds either way; big gusts
-  never in the first 45 s, then at most one per 20 s window, likelier and stronger each stage (capped at stage 6;
-  practice stays at stage 2's wind). Every gust eases in and out. The wind pushes only the ball, not you, with
-  the square of its strength like drag (0.07 m/s² at 1 unit), so mild gusts barely nudge it and a big one sends
+  each time so nobody learns the real run's wind by heart. Gusts are long and steady rather than bursty: each rises,
+  holds and falls. Mild ones (peak 0.2, ×0.6–1, +10% a stage) come one after another either way, 5–8 s long (1.5 s
+  rise and fall, 2–5 s hold), each starting no sooner than the last one starts to fade, so they never stack; big
+  ones (8–11 s: 2.5 s rise and fall, 3–6 s hold) never in the first 45 s, then at most one per 20 s window,
+  likelier and stronger each stage (capped at stage 6; practice stays at stage 2's wind). Every window draws the
+  same randoms. The wind pushes only the ball, not you, with
+  the square of its strength like drag (0.06 m/s² at 1 unit), so mild gusts barely nudge it and a big one sends
   it. The ball is heavy: its push builds up over 0.7 s, so a big gust from calm takes about 1.9 s to move it 1 cm.
   Holding still is safe in a calm, but a big gust rolls the ball into a hole unless you counter it with your
   thumbs, or by leaning into it, which tips the board through the coupling.
@@ -103,14 +117,19 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
 
 Constants are at the top of `hold-the-line.js`. A node self-check (not committed) of the physics block, from the
 release, 20 wind seeds each: with no input the run ends in 0.2 s (both ropes slack); thumbs and phone held dead
-still with the board level survive 2 minutes in a calm, and with wind lose the ball to a big gust (52–133 s, all
-after the first big one; a big gust never leans you more than the wobble); countering on 300 ms-old views
-survives 4 minutes of gusts (about six big ones) on every seed, either with the thumbs (phone still) or by
-leaning (ropes still, at most 3.4° of roll). 8.5° of roll (21° of lean) falls off the beam. The gate never ends a
-run and holds the clock and wind; the gyro fusion follows a screen-plane turn 1:1.
+still with the board level survive 2 minutes in a calm, and with wind lose the ball to a big gust (53–132 s, all
+within 10 s of a big one's start; a big gust never leans you more than the wobble); countering on 300 ms-old views
+survives 4 minutes of gusts on every seed, either with the thumbs (phone still) or by
+leaning (ropes still, at most 1.7° of roll). 8.5° of roll falls off the beam. The gate never ends a
+run and holds the clock and wind; the gyro fusion follows a screen-plane turn 1:1. Gyro axis, on synthetic
+attitudes (steering and pitching together, tipped back 30°, with sensor noise): iOS-style data locks onto +gamma,
+spec-style onto +alpha, a negated gamma onto −gamma, a wrong first guess fixes itself on the first steer; pitch
+alone moves the roll 0.03° read as gamma (15.7° read as alpha, the old bug); uncorrelated rates fall back to
+gravity; a clockwise turn reads right side down, as gravity does. Feel, 60 Hz gyro and 120 Hz frames: a 60°/s
+turn lags 24 ms, a 0.3° 9 Hz tremor shows 0.05° rms of its 0.21°, and a 10° sway has no steps.
 
 ## Open questions
 
-- Is it fun, and is GAIN 2.5 right? Does the gyro's sign and scale match on iOS and Android (compare with
-  `?tilt=gravity`)? Tune on device.
+- Is it fun, and is GAIN 2.5 right? Does the axis picker lock onto the right axis on iOS and Android (compare
+  with `?tilt=gravity`, or force `?gyro=`)? Tune on device.
 - Is a 0.6 s warning from the flag and streaks enough to brace for a big gust?
