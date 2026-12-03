@@ -1,5 +1,5 @@
 { // own block: page scripts share one global scope
-// Hold the Line (admin prototype), first person, phone held upright in both hands. You stand on a balance beam on
+// Hold the Line, first person, phone held upright in both hands. You stand on a balance beam on
 // the beach, looking out to sea at a board hanging in front of you on two ropes, a ball on it and a hole near
 // each end. The ropes run down to your hands: each thumb holds one rope's grip at the bottom of the screen, and
 // pulling a grip down raises that end of the board; let go and that rope goes slack and its end drops. The phone
@@ -34,7 +34,7 @@ const STAGE_S = 30;
 const K0 = 0.15;
 // Wind, in units where 1 is a big gust's typical peak; + blows right. Mild gusts come every few seconds either way;
 // big ones never before BIG_AFTER s, then at most one per BIG_EVERY s window, likelier and stronger each stage.
-const WIND_SEED = 1;                    // the real run's seed unless ?seed= (a scored game would store one per game)
+const WIND_SEED = 1;                    // free play's real-run seed unless ?seed=; a scored game serves its own (data-seed)
 const MILD = 0.3, MILD_EVERY = 3.5;     // mild gusts' peak (×0.6–1) and mean seconds apart, stage 1
 const BIG = 1.0, BIG_AFTER = 45, BIG_EVERY = 20, BIG_CHANCE = 0.4; // big gusts: peak (×0.85–1.15), and their chance per BIG_EVERY s window in stage 2
 const BIG_RISE = 1.6;                   // seconds a big gust takes to build (and to die away)
@@ -202,10 +202,40 @@ const input = () => ({ pL: thumbs.L ? pullAt(thumbs.L.y) : null, pR: thumbs.R ? 
 
 // ---- game state ----
 // phase: intro, menu, practice, countdown, run, over (falling, before the card), done.
-const SEED = (+new URLSearchParams(location.search).get("seed") >>> 0) || WIND_SEED;
+// Scored runs: the server puts data-action, data-seed (the game's wind) and data-best (your best ms) on <body>.
+const DATA = document.body.dataset, ACTION = DATA.action || "";
+const SEED = (+DATA.seed >>> 0) || (+new URLSearchParams(location.search).get("seed") >>> 0) || WIND_SEED;
 let s = newState(SEED, false), phase = "intro", phi = 0, phiV = 0, stage = 1, cause = null, overFor = 0, ballFall = null;
 const BEST_KEY = "hold-the-line-best";
-const best = () => +localStorage.getItem(BEST_KEY) || 0;
+let scoredBest = +DATA.best || 0;
+const best = () => ACTION ? scoredBest : +localStorage.getItem(BEST_KEY) || 0;
+// The server keeps a scored run's clock: "start" at the release, a heartbeat every 2 s, "end" when it's over. A run
+// that stops heartbeating (a closed tab, a reload, the page in the background) ends 2.5 s after the last one.
+let started = null, beats = null, ended = null;
+function saveNote(text) {
+  let el = $("savenote");
+  if (!el) { el = document.createElement("p"); el.id = "savenote"; el.setAttribute("role", "status");
+    el.style.cssText = "position:fixed;left:50%;bottom:12px;transform:translateX(-50%);margin:0;padding:6px 12px;border-radius:8px;background:#c8372d;color:#fff;font:600 14px sans-serif;z-index:50;max-width:90vw;text-align:center"; document.body.append(el); }
+  el.textContent = text; el.hidden = !text;
+}
+async function send(event, extra) {
+  try {
+    const r = await fetch(ACTION + "/progress", { method: "POST", keepalive: true, redirect: "manual", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event, ...extra }) });
+    if (r.ok) return r.json();
+    if (r.type === "opaqueredirect" || r.status === 401) saveNote("Not saved: you're signed out. Sign in again, then reload.");
+    else { const e = await r.json().catch(() => ({})); saveNote(`Not saved: ${e.error || "the server refused this run"}.`); }
+  } catch { saveNote("Not saved: no connection."); }
+  return null;
+}
+function startClock() {
+  if (!ACTION) return;
+  saveNote(""); ended = null;
+  started = send("start").then((ok) => {
+    if (ok && phase === "run") beats = setInterval(() => send("heartbeat").then((ok) => { if (!ok) stopClock(); }), 2000);
+    return ok;
+  });
+}
+function stopClock() { clearInterval(beats); beats = null; }
 function fmt(ms) { const t = Math.max(0, ms) / 1000; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; }
 function pop(text) { // in a run, up in the sky, clear of the board (practice has its banner and coaching up there)
   const el = $("pop"); el.textContent = text; el.classList.toggle("long", text.length > 12); el.classList.toggle("sky", phase === "run" || phase === "over"); el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
@@ -241,7 +271,14 @@ const CAUSES = { ball: "Ball dropped", ropes: "Ball dropped: you let go", beam: 
 function over(why) { // the ball falls or you do; in a run the card follows, in practice you go again
   cause = why; overFor = 0; navigator.vibrate?.([40, 30, 40]);
   if (why !== "beam") { const p = boardFrame().at(s.x, BALL_R); ballFall = { x: p.x, y: p.y, vx: s.v, vy: 0 }; }
-  if (phase === "run") { phase = "over"; pop(CAUSES[why] + "!"); return; }
+  if (phase === "run") {
+    phase = "over"; pop(CAUSES[why] + "!");
+    if (started) { // a run that timed out still ends: the server caps it
+      stopClock(); const c = why === "beam" ? "fell" : "ball";
+      ended = started.then((ok) => ok && send("end", { cause: c })); started = null;
+    }
+    return;
+  }
   pop(why === "beam" ? "Fell off! Back on" : "Dropped! New ball");
   setTimeout(() => {
     if (phase !== "practice") return;
@@ -252,11 +289,16 @@ function over(why) { // the ball falls or you do; in a run the card follows, in 
 function finish() {
   phase = "done";
   const ms = Math.round(s.t * 1000), prev = best(), isBest = ms > prev;
-  if (isBest) localStorage.setItem(BEST_KEY, ms);
+  if (isBest && !ACTION) localStorage.setItem(BEST_KEY, ms);
   $("cause").textContent = CAUSES[cause]; $("final").textContent = fmt(ms);
-  $("summary").textContent = `Stage ${stage}` + (prev && !isBest ? ` · best ${fmt(prev)}` : "") + ". Not scored.";
+  $("summary").textContent = `Stage ${stage}` + (prev && !isBest ? ` · best ${fmt(prev)}` : "") + (ACTION ? ". Saving…" : ". Not scored.");
   const row = $("stamps"); row.textContent = "";
   show("done", true); hud();
+  if (ACTION) (ended || Promise.resolve(null)).then((res) => { // the server's clock is the one that counts
+    if (!res) { $("summary").textContent = `Stage ${stage}. Not saved: see the note below.`; return; }
+    $("final").textContent = res.time; scoredBest = Math.max(scoredBest, res.time_ms); hud();
+    $("summary").textContent = `Stage ${stage} · your best ${fmt(scoredBest)}. Saved: your best counts when it closes.`;
+  });
   if (isBest) setTimeout(() => { const el = document.createElement("span"); el.className = "stamp ace"; el.textContent = "New best"; row.append(el); navigator.vibrate?.(25); }, 400);
 }
 
@@ -267,7 +309,7 @@ function step(dt) {
     if (gate) {
       if (inp.pL == null || inp.pR == null) { gate = "grab"; gateT = 0; }
       else if (gate === "grab") gate = "level";
-      else if ((gateT += dt) >= LEVEL_S) { gate = null; freedAt = performance.now(); pop("Go!"); navigator.vibrate?.(20); }
+      else if ((gateT += dt) >= LEVEL_S) { gate = null; freedAt = performance.now(); pop("Go!"); navigator.vibrate?.(20); if (phase === "run") startClock(); }
       physics(s, inp, dt, 1, true);
       return;
     }
