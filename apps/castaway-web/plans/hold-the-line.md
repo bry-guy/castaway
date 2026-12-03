@@ -32,8 +32,8 @@ long as they could. This is a client-only prototype to find out whether it's fun
 - Ball: rolls along the board under a slowed gravity·sin(tilt) with mild rolling friction, so it coasts and
   overshoots a late correction. Past the inner edge of either hole it drops through: run over ("Ball dropped").
   There are no end rails.
-- Balance (the phone): your lean follows the phone directly, with no spin: lean = 2.5 × the phone's roll + the
-  wind's push on your body, lightly smoothed (80 ms). Hold the phone still and you stay put; rotate it 4° and the
+- Balance (the phone): your lean follows the phone directly, with no spin: lean = 2.5 × the phone's roll (plus a gentle
+  0.6° wobble), lightly smoothed (80 ms); the wind never moves you. Hold the phone still and you stay put; rotate it 4° and the
   view leans 10°. Your lean tilts the whole view (sky, sea and board sway together, as if your head moved); past
   20° you fall off the beam: run over. A level bubble shows the phone's roll (its edge is 10° off).
 - Roll reading: rotation about the screen normal only. The gyro's rate about it (`devicemotion`
@@ -51,15 +51,15 @@ long as they could. This is a client-only prototype to find out whether it's fun
   scored game, each game row should store its own seed and serve it to the page. Practice gets a random seed
   each time so nobody learns the real run's wind by heart. Mild gusts every few seconds either way; big gusts
   never in the first 45 s, then at most one per 20 s window, likelier and stronger each stage (capped at stage 6;
-  practice stays at stage 2's wind). Every gust eases in and out. The same wind pushes your body over (22° of lean
-  per unit of wind once built up, through a damped sway that takes about half a second to build and fade, with no
-  runaway) and pushes the ball, which is heavy: its push builds up over 0.7 s, so a big gust from calm takes about
-  1.6 s to move it 1 cm. Holding still is safe in a calm and mild gusts lean you a few degrees, but a big gust
-  needs a deliberate counter-rotation of the phone.
+  practice stays at stage 2's wind). Every gust eases in and out. The wind pushes only the ball, not you, with
+  the square of its strength like drag (0.07 m/s² at 1 unit), so mild gusts barely nudge it and a big one sends
+  it. The ball is heavy: its push builds up over 0.7 s, so a big gust from calm takes about 1.9 s to move it 1 cm.
+  Holding still is safe in a calm, but a big gust rolls the ball into a hole unless you counter it with your
+  thumbs, or by leaning into it, which tips the board through the coupling.
   You can see it coming: a red flag on a pole on the beach hangs limp in a calm, flaps, and stretches out downwind
   in a big gust, and white streaks drift across the screen (more, longer and faster with the wind). Both show the
-  wind 0.6 s before it pushes.
-- Stages: every 30 s a new stage ("Stage 2: hands down the rope") raises rope sensitivity (+15%) and coupling
+  wind 0.6 s before it pushes, so you can pre-tip the board.
+- Stages: every 30 s a new stage ("Stage 2: hands down the rope", shown up in the sky, clear of the board) raises rope sensitivity (+15%) and coupling
   (+25%) per stage, and the wind gets gustier. The HUD shows time (tenths), stage and best time.
 - Start gate, in practice and the real run and after every practice respawn: the ball sits locked in the board's
   middle between two red chocks until both ropes are held ("Grab both ropes"); nothing ends it while waiting. Once
@@ -81,11 +81,12 @@ long as they could. This is a client-only prototype to find out whether it's fun
 ## Tuning
 
 Constants are at the top of `hold-the-line.js`. A node self-check (not committed) of the physics block, from the
-release, 20 wind seeds each: with no input the run ends in 0.2 s (both ropes slack); good thumbs with the phone
-held dead still survive 2 minutes in a calm, and with wind fall off in the first big gust (49–160 s); small, slow
-corrections (at most 4° of roll on 400 ms-old views) mostly fall in a big gust too (67 s to 3 minutes); turning
-the phone against the lean you see on 300 ms-old views, up to 15°, survives 4 minutes of gusts (about six big
-ones). The gate never ends a run and holds the clock and wind; the gyro fusion follows a screen-plane turn 1:1.
+release, 20 wind seeds each: with no input the run ends in 0.2 s (both ropes slack); thumbs and phone held dead
+still with the board level survive 2 minutes in a calm, and with wind lose the ball to a big gust (52–133 s, all
+after the first big one; a big gust never leans you more than the wobble); countering on 300 ms-old views
+survives 4 minutes of gusts (about six big ones) on every seed, either with the thumbs (phone still) or by
+leaning (ropes still, at most 3.4° of roll). 8.5° of roll (21° of lean) falls off the beam. The gate never ends a
+run and holds the clock and wind; the gyro fusion follows a screen-plane turn 1:1.
 
 ## Open questions
 
