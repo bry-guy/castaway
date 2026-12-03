@@ -28,10 +28,27 @@ const SMALL_GAIN = 2, SMALL_W = 1.5 * DEG; // extra lean per unit of roll at lev
 // and has no lag in a turn; EURO_D smooths the speed it reads.
 const EURO_MIN = 1.2, EURO_BETA = 12, EURO_D = 1;
 const WOBBLE = 0.6 * DEG;      // a gentle sway in your stance
-// The board's own sway, wind or no wind: three slow sines (periods SWAY_T s, weights SWAY_W) with phases from the
-// game's seed, so everyone on a seed gets the same sway; it eases in over 2 s from the ball's release. At most
-// SWAY of tilt: slow enough to see coming, but left alone it rolls the ball into a hole.
-const SWAY = 2.5 * DEG, SWAY_T = [9.1, 4.3, 2.3], SWAY_W = [1, 0.7, 0.35];
+// The board's own sway, wind or no wind: three slow sines (base periods SWAY_T s, weights SWAY_W) whose rates and
+// shared size wander on smooth seeded noise (knots SWAY_K s apart): each sine runs up to SWAY_RATE faster or slower
+// than its base, and the size drifts between SWAY_LOW and 1 of SWAY, so it never settles into a rhythm. Phases and
+// noise come from the game's seed, so everyone on a seed gets the same sway; it eases in over 2 s from the ball's
+// release. At most SWAY of tilt: slow enough to see coming, but left alone it rolls the ball into a hole.
+const SWAY = 2.5 * DEG, SWAY_T = [9.1, 4.3, 2.3], SWAY_W = [1, 0.7, 0.35], SWAY_K = 5, SWAY_RATE = 0.6, SWAY_LOW = 0.3;
+// Stumbles: now and then something knocks you sideways. "Whoa!" pops up on the side you're about to tip toward WHOA s
+// before your lean gets an extra push that way, smoothstepped up to its angle over its ramp and held. Your own roll
+// still counts, so you push back the whole time; once the push is in and your net lean has stayed within LEVEL_TOL
+// of level for LEVEL_HOLD s, "Level!": the push and your correction go together (where you now hold the phone
+// becomes level, any leftover easing out over LEVEL_EASE s), so you're level without holding it. Not found level by
+// the next stumble? That one's push adds to this one's. Seeded like the
+// wind (practice: random). The first comes STUMBLE_FIRST to +STUMBLE_FIRST_VAR s in, then one every STUMBLE_GAP to
+// +STUMBLE_GAP_VAR s, the gaps up to STUMBLE_TIGHTEN shorter and the pushes deeper and quicker as the run goes on:
+// about STUMBLE_MIN over RAMP_SLOW s at first, up to STUMBLE_MAX over RAMP_FAST s from STUMBLE_FULL s (practice
+// stops at stage 2's). Before STUMBLE_CLEAR s none peaks in a big gust's hold. Uncountered, a push drags the ropes
+// (the lean's coupling) and rolls the ball off.
+const LURCH = 2.5;             // the push's lurch through your hands kicks the ball its way: m/s per radian of push
+const WHOA = 0.7, LEVEL_TOL = 1 * DEG, LEVEL_HOLD = 0.2, LEVEL_EASE = 0.3;
+const STUMBLE_FIRST = 15, STUMBLE_FIRST_VAR = 5, STUMBLE_GAP = 12, STUMBLE_GAP_VAR = 13, STUMBLE_TIGHTEN = 0.3;
+const STUMBLE_MIN = 5 * DEG, STUMBLE_MAX = 20 * DEG, RAMP_SLOW = 1.2, RAMP_FAST = 0.4, STUMBLE_FULL = 120, STUMBLE_CLEAR = 75;
 const ORIENT_GAP = 0.25;        // s: a longer gap between orientation samples isn't counted as a turn (see screenTurn)
 const LEVEL_S = 3;             // the start gate: seconds to find level, both ropes held, before the ball is released
 const FALL_ROLL = 8 * DEG;     // past this much phone roll's lean you fall off the beam
@@ -92,10 +109,28 @@ function windAt(ev, t) { // the gusts overlapping t, each eased in and out
   }
   return w;
 }
+// The stumble timeline: { t0 (the push starts), dir (±1, + tips you right), ang, ramp (s) }, sorted.
+function makeStumbles(seed, practice, wind) {
+  const ev = [], r = mulberry32(seed ^ 0x2545f491);
+  let same = 0, last = 0;
+  for (let t = STUMBLE_FIRST + STUMBLE_FIRST_VAR * r(); t < WIND_END;) {
+    const u = Math.max(0, Math.min(1, (Math.min(t, practice ? 2 * STAGE_S : t) - STUMBLE_FIRST) / (STUMBLE_FULL - STUMBLE_FIRST)));
+    const ang = (STUMBLE_MIN + (STUMBLE_MAX - STUMBLE_MIN) * u) * (0.85 + 0.15 * r()), ramp = RAMP_SLOW + (RAMP_FAST - RAMP_SLOW) * u;
+    let dir = r() < 0.5 ? -1 : 1, gap = (STUMBLE_GAP + STUMBLE_GAP_VAR * r()) * (1 - STUMBLE_TIGHTEN * u);
+    if (dir === last && same >= 2) dir = -dir; // never three the same way: each Level! moves where level is held
+    const peak = t + ramp, gust = t < STUMBLE_CLEAR && wind.find((g) => g.big && peak > g.t0 + g.rise - 1 && peak < g.t0 + g.rise + g.hold + 1);
+    if (gust) { t = gust.t0 + gust.rise + gust.hold + gust.fall; continue; } // after the gust instead
+    same = dir === last ? same + 1 : 1; last = dir;
+    ev.push({ t0: t, dir, ang, ramp });
+    t += ramp + gap;
+  }
+  return ev;
+}
 function newState(seed, practice) {
-  const r = mulberry32(seed + 1);
-  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: 0, leanV: 0, t: 0, w: r() * 6, wind: makeWind(seed, practice), wb: 0,
-    sway: SWAY_T.map(() => r() * 2 * Math.PI) };
+  const r = mulberry32(seed + 1), wind = makeWind(seed, practice);
+  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: 0, leanV: 0, t: 0, w: r() * 6, wind, wb: 0,
+    sway: SWAY_T.map(() => r() * 2 * Math.PI), swayK: (r() * 2 ** 31) | 0,
+    stumbles: makeStumbles(seed, practice, wind), si: 0, cur: null, base: 0, trim: 0, resid: 0, levels: 0 };
 }
 // The phone's attitude from a deviceorientation sample (rad): the spec's R = Rz(α)·Rx(β)·Ry(γ), row-major, whose
 // columns are the phone's x (right), y (up the screen) and z (out of the screen) axes in the world. It's the
@@ -141,8 +176,32 @@ const ropeTarget = (p, sens) => Math.max(0, Math.min(RANGE, RANGE / 2 + sens * (
 const pullFor = (h, sens) => 0.5 + (h - RANGE / 2) / (sens * RANGE);
 // The board's end heights with the lean's drag: leaning right raises the left end and lowers the right one.
 function ends(s, k) { const c = k * s.lean; return { l: s.hL + c, r: s.hR - c }; }
-// The board's sway at run time t (rad, + right end lower).
-const swayAt = (s) => SWAY * smooth(s.t / 2) * SWAY_T.reduce((a, T, i) => a + SWAY_W[i] * Math.sin(2 * Math.PI * s.t / T + s.sway[i]), 0) / (SWAY_W[0] + SWAY_W[1] + SWAY_W[2]);
+// Smooth seeded noise in −1..1: random values at whole x, eased between with a quintic (smooth rate, too).
+function hash(k, i) { let t = Math.imul(k ^ Math.imul(i, 0x9e3779b1), 0x85ebca6b); t ^= t >>> 13; t = Math.imul(t, 0xc2b2ae35); t ^= t >>> 16; return (t >>> 0) / 2 ** 31 - 1; }
+function noise(k, x) { const i = Math.floor(x), f = x - i, a = hash(k, i); return a + (hash(k, i + 1) - a) * f * f * f * (f * (6 * f - 15) + 10); }
+// The board's sway at run time t (rad, + right end lower). The quintic's slope is at most 1.875 per unit, so a phase
+// warp of SWAY_RATE/3.75·SWAY_K·noise changes a sine's rate by at most SWAY_RATE.
+const swayAt = (s) => {
+  const t = s.t, amp = SWAY_LOW + (1 - SWAY_LOW) * (noise(s.swayK, t / (1.4 * SWAY_K)) + 1) / 2;
+  return SWAY * smooth(t / 2) * amp * SWAY_T.reduce((a, T, i) => a + SWAY_W[i] * Math.sin(2 * Math.PI * (t + SWAY_RATE / 3.75 * SWAY_K * noise(s.swayK + 1 + i, t / SWAY_K)) / T + s.sway[i]), 0) / (SWAY_W[0] + SWAY_W[1] + SWAY_W[2]);
+};
+// The stumble now: its lean offset (rad), or null the step it ends (Level!). own: your lean from the phone. A new
+// stumble before you've found level again lands on top of the last one's push (base), so ignoring them doesn't pay.
+function stumbleAt(s, own, dt) {
+  if (s.si < s.stumbles.length && s.t >= s.stumbles[s.si].t0) {
+    if (s.cur) s.base += s.cur.e.dir * s.cur.e.ang;
+    s.cur = { e: s.stumbles[s.si++], held: 0 };
+  }
+  if (!s.cur) return 0;
+  const e = s.cur.e, u = (s.t - e.t0) / e.ramp, off = s.base + e.dir * e.ang * smooth(u);
+  if (u < 1) return off;
+  s.cur.held = Math.abs(own + off + s.resid) < LEVEL_TOL ? s.cur.held + dt : 0;
+  if (s.cur.held < LEVEL_HOLD) return off;
+  s.levels++; s.resid += own + off; endStumble(s);
+  return null;
+}
+// Drop the stumble, and any whose "Whoa!" would now be cut short: the next one gets its full warning.
+function endStumble(s) { s.cur = null; s.base = 0; while (s.si < s.stumbles.length && s.stumbles[s.si].t0 < s.t + WHOA) s.si++; }
 // tilt: + is the right end lower, so the ball rolls right.
 function tilt(s, k) { const e = ends(s, k); return Math.max(-MAX_BOARD, Math.min(MAX_BOARD, Math.atan2(e.l - e.r, BOARD_L) + swayAt(s))); }
 // One step. inp: { pL, pR (pull 0..1, or null when that thumb is off), phi (the phone's roll from level, + is right
@@ -158,7 +217,11 @@ function physics(s, inp, dt, stage, gated) {
   const wind = gated ? 0 : windAt(s.wind, s.t);
   s.wb += (wind * Math.abs(wind) - s.wb) * (1 - Math.exp(-dt / BALL_LAG));
   const wobble = gated ? 0 : WOBBLE * (Math.sin(1.3 * s.t + s.w) + 0.7 * Math.sin(2.9 * s.t + 2 * s.w)) / 1.7;
-  s.lean = leanFor(inp.phi) + wobble; // direct: no spin, no lag (the roll is filtered)
+  let own = leanFor(inp.phi - s.trim), off = gated ? 0 : stumbleAt(s, own, dt);
+  if (off == null) { s.trim = inp.phi; own = off = 0; } // Level!: your correction is the new level
+  else if (s.cur && !gated) { const push = off - s.base; s.v += LURCH * (push - (s.cur.last ?? 0)); s.cur.last = push; }
+  s.resid *= Math.exp(-dt / LEVEL_EASE);
+  s.lean = own + off + s.resid + wobble; // direct: no spin, no lag (the roll is filtered)
   if (gated) { s.x = 0; s.v = 0; return null; }
   const jolt = Math.max(0, Math.abs(inp.phiV || 0) - JOLT_MIN) * Math.sign(inp.phiV || 0);
   s.v += (BALL_G * Math.sin(tilt(s, tu.k)) - ROLL * s.v + JOLT * jolt + WIND_BALL * s.wb) * dt;
@@ -322,7 +385,7 @@ function over(why) { // the ball falls or you do; in a run the card follows, in 
   pop(why === "beam" ? "Fell off! Back on" : "Dropped! New ball");
   setTimeout(() => {
     if (phase !== "practice") return;
-    s.lean = s.leanV = 0; s.x = 0; s.v = 0;
+    s.lean = s.leanV = 0; s.x = 0; s.v = 0; s.trim = s.resid = 0; endStumble(s);
     cause = null; ballFall = null; gate = "grab"; gateT = 0;
   }, 900);
 }
@@ -353,7 +416,8 @@ function step(dt) {
       physics(s, inp, dt, 1, true);
       return;
     }
-    const why = physics(s, inp, dt, phase === "run" ? stageOf(s.t) : 1);
+    const levels = s.levels, why = physics(s, inp, dt, phase === "run" ? stageOf(s.t) : 1);
+    if (s.levels !== levels) { pop("Level!"); navigator.vibrate?.(15); }
     if (phase === "run" && stageOf(s.t) !== stage) {
       stage = stageOf(s.t); $("stage").textContent = stage; pop(`Stage ${stage}: hands down the rope`); navigator.vibrate?.(20);
     }
@@ -542,6 +606,27 @@ function draw() {
   drawStreaks(seen, frameDt);
   drawRopes(f);
   drawGate();
+  drawStumble();
+}
+// "Whoa!" on the side you're tipping toward, from WHOA s before the push until it's in, and a soft glow with a
+// down-arrow over the other rope: lower that side of the phone to push back. The glow stays until Level!.
+function drawStumble() {
+  const next = s.stumbles[s.si], e = s.cur?.e ?? (next && next.t0 - s.t <= WHOA ? next : null);
+  if (!e || gating() || cause) return;
+  const u = s.t - (e.t0 - WHOA), text = Math.min(1, u / 0.15) * Math.max(0, Math.min(1, (e.t0 + e.ramp + 0.5 - s.t) / 0.3));
+  if (text > 0) {
+    const size = 26 * (0.7 + 0.3 * Math.min(1, u / 0.15));
+    ctx.globalAlpha = text; ctx.font = `700 ${size}px Futura, sans-serif`; ctx.textAlign = "center"; ctx.lineJoin = "round";
+    ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.strokeText("Whoa!", W / 2 + e.dir * W * 0.27, H * 0.2);
+    ctx.fillStyle = "#fffbe6"; ctx.fillText("Whoa!", W / 2 + e.dir * W * 0.27, H * 0.2);
+  }
+  const x = e.dir > 0 ? L.grip.l : L.grip.r, y = L.grip.top - H * 0.07, a = Math.min(1, u / 0.15) * (0.45 + 0.15 * Math.sin(8 * u));
+  const g = ctx.createRadialGradient(x, y, 0, x, y, W * 0.14);
+  g.addColorStop(0, "rgba(255,251,230,.55)"); g.addColorStop(1, "rgba(255,251,230,0)");
+  ctx.globalAlpha = a; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, W * 0.14, 0, 7); ctx.fill();
+  ctx.globalAlpha = Math.min(1, a * 1.6); ctx.strokeStyle = "#fffbe6"; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.beginPath();
+  ctx.moveTo(x, y - 14); ctx.lineTo(x, y + 10); ctx.moveTo(x - 8, y + 2); ctx.lineTo(x, y + 10); ctx.lineTo(x + 8, y + 2); ctx.stroke();
+  ctx.globalAlpha = 1;
 }
 
 // ---- coaching: both grips held, the phone still and level ----
@@ -564,7 +649,13 @@ function readoutText() {
   return [`build ${BUILD} path ${oriented() ? "orientation" : raw ? "gravity" : "none"}${GRAVITY_ONLY ? " (forced)" : ""}`,
     `turn x ${turn("x")} y ${turn("y")} z ${turn("z")}°/s`, `rate α ${rate("alpha")} β ${rate("beta")} γ ${rate("gamma")}`,
     `tip ${raw ? (tipBack(raw.b, raw.g) / DEG).toFixed(0) + "°" : "–"} gravity ${ang(rel(raw ? screenRoll(raw.b, raw.g) : null))}`,
-    `roll ${ang(rel(roll()))} lean ${ang(s.lean)}`].join("\n");
+    `roll ${ang(rel(roll()))} lean ${ang(s.lean)} trim ${ang(s.trim)}`, stumbleText(ang)].join("\n");
+}
+function stumbleText(ang) { // the stumble now, or the next one: when, how far and how fast
+  const e = s.cur?.e ?? s.stumbles[s.si];
+  if (!e) return "stumble none";
+  const now = s.cur ? ((s.t - e.t0) < e.ramp ? "push" : `hold ${s.cur.held.toFixed(2)}s`) : `in ${(e.t0 - s.t).toFixed(1)}s`;
+  return `stumble ${now} at ${e.t0.toFixed(1)}s ${ang(e.dir * e.ang)} over ${e.ramp.toFixed(2)}s`;
 }
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; acc += dt; frameDt = dt;
