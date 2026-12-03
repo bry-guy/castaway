@@ -215,6 +215,12 @@ op getChampionRound(@path instanceID: string): { round: ChampionRound; picks?: {
 @put
 op putChampionPickOverride(@path instanceID: string, @body body: { discord_user_id: string; contestant: string; }): { contestant: string; } | ErrorResponse;
 
+model ChampionHeldPick { participant_id: string; participant_name: string; contestant_id: string; contestant_name: string; picked_at: utcDateTime; }
+
+@route("/instances/{instanceID}/champion-picks")
+@get
+op getChampionPicks(@path instanceID: string, @query at?: utcDateTime, @query contestant?: string): { at: utcDateTime; picks: ChampionHeldPick[]; } | ErrorResponse;
+
 @route("/instances/{instanceID}/discord-channels")
 @get
 op listDiscordChannelBindings(@path instanceID: string): { channels: { guild_id: string; channel_id: string; }[]; } | ErrorResponse;
