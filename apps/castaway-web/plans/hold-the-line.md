@@ -51,19 +51,19 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
   run through a One Euro filter (cutoff 1.2 Hz at rest, rising 12 Hz per rad/s of speed), with no dead zone: a 9 Hz
   hand tremor shows at about a quarter of its size, while a 60°/s turn lags about 24 ms.
 - Roll reading: rotation about the screen normal only. The gyro's rate about it (`devicemotion` `rotationRate`) is
-  integrated sample by sample and pulled toward the gravity roll (the direction of gravity across the
-  screen, from `deviceorientation`'s beta and gamma, as in Stack 'Em Up) over 2 s to cancel drift. Which
-  `rotationRate` component is the screen normal differs: the spec says alpha, but WebKit/iOS reports alpha, beta,
-  gamma about x, y, z, so the screen normal is gamma (reading alpha on iOS made pitching the phone lean you). The
-  page starts from gamma on iOS and alpha elsewhere, then checks: each component's rotation is correlated with the
-  gravity roll's change over 0.1 s chunks, and after 15° of roll change the one correlating at 0.8 or better is
-  locked in with its sign (none after 60°: gravity roll alone). Pitching or turning about the vertical barely moves
-  the gravity roll, so it never counts. `?gyro=alpha|beta|gamma` and `?gyrosign=-1` fix the axis and sign, to
-  test on a device. A quick turn
-  about the phone's long axis with it tipped back 30° reads 1.8° instead of gravity's 8.5° (a held one leaks in
-  over a couple of seconds). With no gyro readings, or with `?tilt=gravity` to compare, it uses the gravity roll
-  alone, which ignores turning about the vertical and pitching 60–110° but not turning about the long axis when
-  tipped back. Relative to a calibrated level either way.
+  integrated sample by sample. That component is gamma on iOS/WebKit (it reports alpha, beta, gamma about x, y, z)
+  and alpha elsewhere (the spec). It is fixed, not auto-detected: PR #21's picker matched the gravity roll and locked
+  onto pitch, since pitching moves the gravity roll too. `?gyro=alpha|beta|gamma` and `?gyrosign=-1` override it, to
+  test on a device. The gravity roll (the direction of gravity across the screen, from `deviceorientation`'s beta and
+  gamma, as in Stack 'Em Up) pulls the integrated roll back over 2 s to cancel drift, but only as far as it's
+  trusted: `gravTrust` = min(1, 0.3 / tan(tip back)) × (1 − pitch rate / 8°/s). The pitch rate is the phone's pitch
+  and yaw rates smoothed over 0.3 s, so hand tremor doesn't close it. Tipped back, gravity's roll reads a screen roll
+  s as about s·(1 − tan(tip back)·tan(pitch)): that leak, pulled in over 2 s, was the lean that moved with pitching.
+  Upright the pull is full; tipped back 45° it's 0.3 (drift is corrected about three times more slowly). Pitch and yaw
+  never enter the gyro's roll. A quick turn about the phone's long axis with it tipped back 30° reads 1.8° instead of
+  gravity's 8.5° (a held one leaks in over a couple of seconds). With no gyro readings, or with `?tilt=gravity` to
+  compare, it uses the gravity roll alone, which ignores turning about the vertical but leaks pitch when tipped back
+  (the leak above, unfiltered). Relative to a calibrated level either way.
 - Coupling: your hands move with you, so leaning right raises the left end and lowers the right end (15 cm per
   radian of lean in stage 1): rolling the phone to balance tips the board, and the thumbs compensate.
 - Jostle: rolling the phone faster than about 35°/s pushes the ball along the board, so jerky moves cost you.
@@ -110,26 +110,33 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
 - Points: players rank by best time in tenths, longest first (ties share the place, dense): longest +3, second
   longest +2, and +1 to everyone whose best is more than 15.0 s (exactly 15.0 doesn't), on top of place points.
   - Fixed-step physics (240 Hz) in a `requestAnimationFrame` loop.
-- `?debug` on a desktop: arrow keys tilt the phone a degree at a time; the mouse sets a rope and leaves it held;
-  `__htl.seek(t)` jumps the run clock (and the wind with it).
+- `?debug` (bare) on a desktop: arrow keys tilt the phone a degree at a time; the mouse sets a rope and leaves it
+  held; `__htl.seek(t)` jumps the run clock (and the wind with it). `?debug=1` on a phone keeps normal play. Both
+  show a readout top left: the rotationRate alpha/beta/gamma (deg/s), the axis and sign in use, the tip back, the
+  smoothed pitch rate and the gravity trust, then the gravity roll, the fused (gyro) roll and the lean.
 
 ## Tuning
 
-Constants are at the top of `hold-the-line.js`. A node self-check (not committed) of the physics block, from the
-release, 20 wind seeds each: with no input the run ends in 0.2 s (both ropes slack); thumbs and phone held dead
-still with the board level survive 2 minutes in a calm, and with wind lose the ball to a big gust (53–132 s, all
-within 10 s of a big one's start; a big gust never leans you more than the wobble); countering on 300 ms-old views
-survives 4 minutes of gusts on every seed, either with the thumbs (phone still) or by
-leaning (ropes still, at most 1.7° of roll). 8.5° of roll falls off the beam. The gate never ends a
-run and holds the clock and wind; the gyro fusion follows a screen-plane turn 1:1. Gyro axis, on synthetic
-attitudes (steering and pitching together, tipped back 30°, with sensor noise): iOS-style data locks onto +gamma,
-spec-style onto +alpha, a negated gamma onto −gamma, a wrong first guess fixes itself on the first steer; pitch
-alone moves the roll 0.03° read as gamma (15.7° read as alpha, the old bug); uncorrelated rates fall back to
-gravity; a clockwise turn reads right side down, as gravity does. Feel, 60 Hz gyro and 120 Hz frames: a 60°/s
-turn lags 24 ms, a 0.3° 9 Hz tremor shows 0.05° rms of its 0.21°, and a 10° sway has no steps.
+Constants are at the top of `hold-the-line.js`. A node self-check (not committed, `artifacts/hold-the-line-check.js`) of
+the physics block, from the release, 20 wind seeds each: with no input the run ends in 0.2 s (both ropes slack);
+thumbs and phone held dead still with the board level survive 2 minutes in a calm, and with wind lose the ball to a
+big gust (53–132 s, all within 10 s of a big one's start; a big gust never leans you more than the wobble); countering
+on 300 ms-old views survives 4 minutes of gusts on every seed, either with the thumbs (phone still) or by leaning
+(ropes still, at most 1.7° of roll). 8.5° of roll falls off the beam. The gate never ends a run and holds the clock
+and wind. Feel, 60 Hz gyro and 120 Hz frames: a 60°/s turn lags 24 ms, a 0.3° 9 Hz tremor shows 0.05° rms of its
+0.21°, and a 10° sway has no steps.
+
+Pitch, on synthetic attitudes with the phone's own horizontal axis as the pitch (tipped back 30–70°, a 3–5° screen
+roll, pitched ±20° at 0.5–2 Hz for 20 s, rotationRate as iOS (gamma) and as the spec (alpha) report it, with sensor
+noise; the lean change is the pitched run minus the still one): PR #21 moved the lean 78° (the picker locked onto
+pitch, on either mapping); with the right axis but the full gravity pull, 6.4°; now 0.50° at worst on both. A real
+5° turn in the screen plane, tipped back 45°, leans 15.3° (leanFor 15.5°), as before. Drift, a 0.1°/s gyro bias with
+the phone still for 60 s: upright −0.17° (as before), tipped back 45° −0.63° (was −0.17°), and −0.44° with a 0.3°
+9 Hz shake. A 10° clockwise turn reads right side down; no screen-normal rate means gravity alone.
 
 ## Open questions
 
-- Is it fun, and is GAIN 2.5 right? Does the axis picker lock onto the right axis on iOS and Android (compare
-  with `?tilt=gravity`, or force `?gyro=`)? Tune on device.
+- Is it fun, and is GAIN 2.5 right? Is the fixed axis right on iOS (gamma) and Android (alpha)? Check on a device
+  with `?debug=1`: the rate that moves when you turn the phone in its own plane should be the axis in use, and the
+  pitch should move the other two. `?gyro=` forces another axis. The bias drift (tipped back) is untested on a device.
 - Is a 0.6 s warning from the flag and streaks enough to brace for a big gust?

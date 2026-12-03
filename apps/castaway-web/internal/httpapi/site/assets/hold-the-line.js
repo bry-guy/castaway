@@ -28,9 +28,8 @@ const SMALL_GAIN = 2, SMALL_W = 1.5 * DEG; // extra lean per unit of roll at lev
 const EURO_MIN = 1.2, EURO_BETA = 12, EURO_D = 1;
 const WOBBLE = 0.6 * DEG;      // a gentle sway in your stance
 const GYRO_TAU = 2;            // the gyro's roll is pulled toward the gravity roll over this long (s), to cancel drift
-// Finding the gyro's screen-normal axis: rotation is compared with the gravity roll's change in PICK_S s chunks; after
-// PICK_TURN of roll change, a component correlating at PICK_CORR or better wins; none by 4× that, gravity roll alone.
-const PICK_S = 0.1, PICK_TURN = 15 * DEG, PICK_CORR = 0.8;
+const GRAV_K = 0.3;            // ...as far as the gravity roll is trusted (gravTrust): fully upright, less tipped back
+const PITCH_STILL = 8, PITCH_TAU = 0.3; // deg/s: the pull closes as the phone's pitching (smoothed over PITCH_TAU s) passes this
 const LEVEL_S = 3;             // the start gate: seconds to find level, both ropes held, before the ball is released
 const FALL_ROLL = 8 * DEG;     // past this much phone roll's lean you fall off the beam
 const JOLT_MIN = 0.6, JOLT = 0.12; // phone roll faster than this (rad/s) jostles the ball: m/s² per rad/s over it
@@ -50,7 +49,8 @@ const WIND_STAGES = 6;                  // the wind stops getting worse after th
 // sends it. It builds up over BALL_LAG s: the ball is heavy, so it creeps rather than blows.
 const WIND_BALL = 0.06, BALL_LAG = 0.7;
 const WARN = 0.6;                       // the flag and streaks show the wind this many seconds early
-const DEBUG = location.search.includes("debug");
+const DEBUG = location.search.includes("debug") && new URLSearchParams(location.search).get("debug") !== "1"; // desktop test mode; ?debug=1 is the phone readout
+const READOUT = new URLSearchParams(location.search).has("debug");
 
 // <physics> (pure: no page state; a self-check can evaluate this part alone)
 const stageOf = (t) => 1 + Math.floor(t / STAGE_S);
@@ -92,54 +92,41 @@ function newState(seed, practice) {
   const r = mulberry32(seed + 1);
   return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: 0, leanV: 0, t: 0, w: r() * 6, wind: makeWind(seed, practice), wb: 0 };
 }
-// The phone's roll about the screen normal only: the gyro's rate about it (deg/s, + counter-clockwise; see
-// axisPicker) integrated, and pulled toward the gravity roll (grav, or null) over GYRO_TAU s
-// to cancel drift. A turn about any other axis moves only the gravity roll, so it only leaks in slowly.
-function fuseRoll(est, rate, grav, dt) {
+// The phone's roll about the screen normal only: the gyro's rate about it (deg/s, + counter-clockwise; see gyroStep)
+// integrated, and pulled toward the gravity roll (grav, or null) over GYRO_TAU s to cancel drift, as far as `trust`
+// allows (gravTrust). Pitch and yaw never reach the gyro's roll; only that pull can carry them in, so it's kept small.
+function fuseRoll(est, rate, grav, dt, trust) {
   if (est == null) return grav;
   est -= rate * DEG * dt;
-  if (grav != null) est += Math.atan2(Math.sin(grav - est), Math.cos(grav - est)) * (1 - Math.exp(-dt / GYRO_TAU));
+  if (grav != null) est += Math.atan2(Math.sin(grav - est), Math.cos(grav - est)) * (1 - Math.exp(-dt / GYRO_TAU)) * trust;
   return est;
 }
 // The gyro's latest sample { est, rate (deg/s), at (s) } carried forward to now at its rate, so the roll moves every
 // frame between samples (at most 0.1 s on, if the samples stop).
 const gyroRollAt = (g, now) => g.est - g.rate * DEG * Math.min(0.1, Math.max(0, now - g.at));
 // A new gyro sample at now: the roll is carried forward at the last sample's rate, exactly as the frames since then
-// showed it (no step), pulled toward the gravity roll, then moves on at this one's rate.
-function gyroSample(g, rate, grav, now) {
-  g.est = fuseRoll(g.est, g.rate, grav, g.est == null ? 0 : Math.max(0, Math.min(0.1, now - g.at))); g.rate = rate; g.at = now;
+// showed it (no step), pulled toward the gravity roll by trust, then moves on at this one's rate.
+function gyroSample(g, rate, grav, now, trust) {
+  g.est = fuseRoll(g.est, g.rate, grav, g.est == null ? 0 : Math.max(0, Math.min(0.1, now - g.at)), trust); g.rate = rate; g.at = now;
 }
-// Which devicemotion rotationRate component turns the screen in its own plane, and its sign. The spec says alpha
-// (about z, the screen normal) but WebKit/iOS reports alpha about x, beta about y, gamma about z, so start from
-// the platform's guess (axis, sign) and, unless fixed, check it: each component's rotation over a PICK_S s chunk is
-// correlated with the gravity roll's change over it (chunks where it moves), and the best match is locked in. A
-// pitch or yaw barely moves the gravity roll, so it never counts. pick(rotationRate, grav, dt) → the screen-plane
-// rate (deg/s, + counter-clockwise, as fuseRoll takes it), or null when no component matched (use gravity alone).
+// The screen-normal rotationRate component, fixed (no auto-detection: a picker that matches the gravity roll can lock
+// onto a pitch, since a pitch moves the gravity roll too). WebKit/iOS reports alpha, beta, gamma about x, y, z, so the
+// screen normal is gamma there; the spec says alpha. ?gyro=alpha|beta|gamma and ?gyrosign=-1 override it, to test.
 const AXES = ["alpha", "beta", "gamma"];
-function axisPicker(axis, sign, fixed) {
-  const acc = [0, 0, 0], sxy = [0, 0, 0], sxx = [0, 0, 0];
-  let t = 0, g0 = null, turn = 0, syy = 0;
-  const pick = (rr, grav, dt) => {
-    if (!pick.fixed) {
-      AXES.forEach((k, i) => (acc[i] += (rr[k] || 0) * DEG * dt));
-      if ((t += dt) >= PICK_S || grav == null) {
-        const dg = grav == null || g0 == null ? 0 : -Math.atan2(Math.sin(grav - g0), Math.cos(grav - g0)); // + CCW
-        if (Math.abs(dg) > 0.5 * DEG) {
-          turn += Math.abs(dg); syy += dg * dg;
-          acc.forEach((x, i) => { sxy[i] += x * dg; sxx[i] += x * x; });
-        }
-        g0 = grav; t = 0; acc.fill(0);
-        if (turn >= PICK_TURN) {
-          const c = sxy.map((v, i) => v / (Math.sqrt(sxx[i] * syy) || Infinity)), b = c.reduce((m, v, i) => (Math.abs(v) > Math.abs(c[m]) ? i : m), 0);
-          if (Math.abs(c[b]) >= PICK_CORR) Object.assign(pick, { axis: AXES[b], sign: Math.sign(c[b]), fixed: true });
-          else if (turn >= 4 * PICK_TURN) Object.assign(pick, { off: true, fixed: true });
-        }
-      }
-    }
-    const r = rr[pick.axis];
-    return pick.off || r == null ? null : pick.sign * r;
-  };
-  return Object.assign(pick, { axis, sign, fixed, off: false });
+// How far the gravity roll may pull the gyro's roll (0–1): all of it upright, and less as the phone tips back, since
+// there a screen roll s reads as about s·(1 − tan(tip back)·tan(pitch)). It's GRAV_K / tan(tip back) (capped at 1), and
+// closes while the phone is pitching or yawing (pitchRate: its smoothed rate, deg/s).
+const gravTrust = (tip, pitchRate) => Math.min(1, GRAV_K / Math.max(1e-6, Math.tan(tip))) * Math.max(0, 1 - pitchRate / PITCH_STILL);
+// One devicemotion sample: rr is its rotationRate (deg/s), axis and sign its screen-normal component, grav the gravity
+// roll (or null), tip the tip back (rad). ps holds the smoothed pitch and yaw rates, updated in place. Returns the trust.
+function gyroStep(g, ps, rr, axis, sign, grav, tip, now) {
+  const dt = g.at ? Math.min(0.1, now - g.at) : 0, k = dt ? 1 - Math.exp(-dt / PITCH_TAU) : 1;
+  AXES.filter((a) => a !== axis).forEach((a, i) => (ps[i] += ((rr[a] || 0) - ps[i]) * k));
+  const r = rr[axis];
+  if (r == null) { g.est = null; return 0; } // no screen-normal rate: gravity alone
+  const trust = grav == null ? 0 : gravTrust(tip, Math.hypot(...ps));
+  gyroSample(g, sign * r, grav, now, trust);
+  return trust;
 }
 // One Euro filter (Casiez et al. 2012): call it with each reading and the seconds since the last one.
 function oneEuro() {
@@ -216,23 +203,21 @@ const sx = (x) => W / 2 + x * scale, sy = (y) => L.board - (y - RANGE / 2) * sca
 
 // ---- tilt: the phone's roll about the screen normal, relative to a calibrated "level": the gyro fused with the
 // gravity roll (fuseRoll), or the gravity roll alone (as in Stack 'Em Up) with no gyro or with ?tilt=gravity.
-// ?gyro=alpha|beta|gamma and ?gyrosign=-1 fix the gyro axis and sign (no picking), to test on a device.
+// ?gyro=alpha|beta|gamma and ?gyrosign=-1 override the gyro axis and sign, to test on a device.
 const Q = new URLSearchParams(location.search), GRAVITY_ONLY = Q.get("tilt") === "gravity";
 const IOS = typeof window.DeviceMotionEvent?.requestPermission === "function"; // WebKit: the screen normal is gamma
-const pick = axisPicker(AXES.includes(Q.get("gyro")) ? Q.get("gyro") : IOS ? "gamma" : "alpha", +Q.get("gyrosign") === -1 ? -1 : 1, Q.has("gyro") || Q.has("gyrosign"));
-let raw = null, cal = 0, fake = null, sensed = false;
+const GYRO_AXIS = AXES.includes(Q.get("gyro")) ? Q.get("gyro") : IOS ? "gamma" : "alpha", GYRO_SIGN = +Q.get("gyrosign") === -1 ? -1 : 1;
+let raw = null, cal = 0, fake = null, sensed = false, pitchS = [0, 0], lastRR = null, lastTrust = 0;
 const g = { est: null, rate: 0, at: 0 }, euro = oneEuro();
 addEventListener("deviceorientation", (e) => {
   if (e.beta == null || e.gamma == null) return;
   raw = { b: e.beta * DEG, g: e.gamma * DEG }; sensed = true;
 });
 addEventListener("devicemotion", (e) => {
-  const now = performance.now() / 1000, grav = raw ? screenRoll(raw.b, raw.g) : null, was = pick.axis + pick.sign;
   if (!e.rotationRate || GRAVITY_ONLY) return;
-  const rate = pick(e.rotationRate, grav, g.at ? Math.min(0.1, now - g.at) : 0);
-  if (rate == null) { g.est = null; return; } // no axis matched: gravity alone
-  if (pick.axis + pick.sign !== was) g.est = null; // the axis changed: start again from gravity
-  gyroSample(g, rate, grav, now);
+  lastRR = e.rotationRate;
+  const grav = raw ? screenRoll(raw.b, raw.g) : null;
+  lastTrust = gyroStep(g, pitchS, lastRR, GYRO_AXIS, GYRO_SIGN, grav, raw ? tipBack(raw.b, raw.g) : 0, performance.now() / 1000);
 });
 const gyro = () => g.est != null && performance.now() / 1000 - g.at < 0.5;
 const roll = () => (gyro() ? gyroRollAt(g, performance.now() / 1000) : raw ? screenRoll(raw.b, raw.g) : null);
@@ -577,6 +562,19 @@ function coach() { // upright too: tipped back, turning the phone about its long
 
 let last = performance.now(), acc = 0;
 const STEP = 1 / 240;
+// ?debug=1 on a phone: the sensor numbers on screen, for reading off a device (rates in deg/s, angles in degrees)
+const readout = READOUT ? document.body.appendChild(Object.assign(document.createElement("pre"), { id: "readout" })) : null;
+if (readout) readout.style.cssText = "position:fixed;top:4px;left:4px;margin:0;padding:3px 5px;font:10px/1.35 monospace;color:#fff;background:rgba(0,0,0,.55);border-radius:4px;z-index:60;pointer-events:none";
+function readoutText(now) {
+  const ang = (v) => (v == null ? "–" : (v >= 0 ? "+" : "") + (v / DEG).toFixed(1) + "°");
+  const rel = (r) => (r == null ? null : Math.atan2(Math.sin(r - cal), Math.cos(r - cal)));
+  const grav = raw ? screenRoll(raw.b, raw.g) : null, fused = !GRAVITY_ONLY && gyro() ? gyroRollAt(g, now) : null;
+  const rate = (k) => (lastRR?.[k] == null ? "–" : lastRR[k].toFixed(1));
+  return [`rate α ${rate("alpha")} β ${rate("beta")} γ ${rate("gamma")}`,
+    `axis ${GYRO_SIGN < 0 ? "−" : "+"}${GYRO_AXIS}${Q.has("gyro") || Q.has("gyrosign") ? " (forced)" : ""}`,
+    `tip ${raw ? (tipBack(raw.b, raw.g) / DEG).toFixed(0) + "°" : "–"} pitch ${Math.hypot(...pitchS).toFixed(1)}°/s trust ${lastTrust.toFixed(2)}`,
+    `gravity ${ang(rel(grav))} fused ${ang(rel(fused))}`, `lean ${ang(s.lean)}`].join("\n");
+}
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; acc += dt; frameDt = dt;
   const prev = phi; phi = readPhi(phi, dt);
@@ -585,6 +583,7 @@ function frame(now) {
   if (phase === "run") $("time").textContent = fmt(s.t * 1000);
   $("bubble").style.transform = `translateX(${-clamp(phi / (10 * DEG), -1, 1) * 15}px)`; // runs uphill; at the edge 10° off level
   coach(); draw();
+  if (readout) readout.textContent = readoutText(performance.now() / 1000);
   requestAnimationFrame(frame);
 }
 
