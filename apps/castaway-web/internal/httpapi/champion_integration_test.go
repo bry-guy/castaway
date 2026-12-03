@@ -255,3 +255,92 @@ func TestChampionPage(t *testing.T) {
 	}
 	serve("POST", "/games/champion", "contestant=Xena+Warrior", "amy", 409)
 }
+
+// Pick Your Champion lookup: an admin sees the pick each player held at a moment (the one a challenge would score),
+// before the lock too; ?contestant= takes a name or ID; anyone else gets 403.
+func TestChampionPickLookup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, pool := integrationPool(t)
+	defer pool.Close()
+	resetDatabase(t, ctx, pool)
+	q := db.New(pool)
+	instance := createInstanceForTest(t, ctx, q, "Champion lookup", 962)
+	for name, discord := range map[string]string{"Alice": "1001", "Bob": "1002"} {
+		p := createParticipantForTest(t, ctx, q, instance.ID, name)
+		if _, err := pool.Exec(ctx, `UPDATE participants SET discord_user_id = $2 WHERE public_id = $1`, p.ID, discord); err != nil {
+			t.Fatal(err)
+		}
+	}
+	xena := createContestantForTest(t, ctx, q, instance.ID, "Xena Warrior")
+	createContestantForTest(t, ctx, q, instance.ID, "Yuri Gagarin")
+	if _, err := q.CreateInstanceAdmin(ctx, db.CreateInstanceAdminParams{InstanceID: instance.ID, DiscordUserID: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetDiscordChannelBinding(ctx, db.SetDiscordChannelBindingParams{GuildID: "7001", ChannelID: "7002", InstanceID: instance.ID}); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2030, 11, 1, 12, 0, 0, 0, time.UTC)
+	now := t0
+	router := httpapi.New(pool, httpapi.WithClock(func() time.Time { return now }), httpapi.WithServiceAuth(httpapi.ServiceAuthConfig{Enabled: true, BearerTokens: []string{"token"}})).Router()
+	path := "/instances/" + uuid.UUID(instance.ID.Bytes).String()
+	call := func(method, url, body, actor string, want int) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, authorizedJSONRequest(method, url, body, "token", actor))
+		if rec.Code != want {
+			t.Fatalf("%s %s as %s: %d %s", method, url, actor, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	// The lookup as "Player=Castaway@HH:MM" (UTC) per pick, in the order the API returns them.
+	lookup := func(query string) string {
+		t.Helper()
+		var res struct {
+			Picks []struct {
+				Player     string    `json:"participant_name"`
+				Contestant string    `json:"contestant_name"`
+				PickedAt   time.Time `json:"picked_at"`
+			} `json:"picks"`
+		}
+		if err := json.Unmarshal([]byte(call("GET", path+"/champion-picks"+query, "", "admin", 200)), &res); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, p := range res.Picks {
+			out = append(out, fmt.Sprintf("%s=%s@%s", p.Player, p.Contestant, p.PickedAt.UTC().Format("15:04")))
+		}
+		return strings.Join(out, ", ")
+	}
+
+	call("PUT", path+"/champion-round", fmt.Sprintf(`{"merge_episode":7,"opens_at":%q,"locks_at":%q}`, t0.Format(time.RFC3339), t0.AddDate(0, 0, 14).Format(time.RFC3339)), "admin", 200)
+	call("PUT", "/discord/guilds/7001/channels/7002/champion-pick", `{"discord_user_id":"1001","contestant":"Xena"}`, "", 200)
+	call("PUT", "/discord/guilds/7001/channels/7002/champion-pick", `{"discord_user_id":"1002","contestant":"Yuri"}`, "", 200)
+	// Alice's pick changes at 2pm, by an admin's override: 12pm still counts for the earlier moment.
+	now = t0.Add(2 * time.Hour)
+	call("PUT", path+"/champion-picks", `{"discord_user_id":"1001","contestant":"Yuri"}`, "admin", 200)
+
+	if got := lookup("?at=2030-11-01T12:00:00Z"); got != "Alice=Xena Warrior@12:00, Bob=Yuri Gagarin@12:00" {
+		t.Fatalf("at noon = %q", got)
+	}
+	if got := lookup("?at=2030-11-01T13:59:59Z"); got != "Alice=Xena Warrior@12:00, Bob=Yuri Gagarin@12:00" {
+		t.Fatalf("just before the change = %q", got)
+	}
+	want := "Alice=Yuri Gagarin@14:00, Bob=Yuri Gagarin@12:00"
+	if got := lookup("?at=2030-11-01T14:00:00Z"); got != want {
+		t.Fatalf("at the change = %q", got)
+	}
+	if got := lookup(""); got != want {
+		t.Fatalf("default is now = %q", got)
+	}
+	if got := lookup("?contestant=yuri%20gagarin"); got != want {
+		t.Fatalf("by name = %q", got)
+	}
+	if got := lookup("?at=2030-11-01T12:00:00Z&contestant=" + uuid.UUID(xena.ID.Bytes).String()); got != "Alice=Xena Warrior@12:00" {
+		t.Fatalf("by ID = %q", got)
+	}
+	if body := call("GET", path+"/champion-picks?contestant=Xena%20Warrior", "", "admin", 200); !strings.Contains(body, `"picks":[]`) {
+		t.Fatalf("nobody holds Xena now: %s", body)
+	}
+	call("GET", path+"/champion-picks?at=noon", "", "admin", 400)
+	call("GET", path+"/champion-picks", "", "1002", 403)
+}
