@@ -2,10 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -396,6 +399,19 @@ func holdResults(players []holdPlayer) []holdResult {
 	return out
 }
 
+// holdBuild is a hash of the game's script and stylesheet: their URLs carry it, so a deploy is never served a stale
+// copy from a cache, and the page shows it in its ?debug=1 readout.
+var holdBuild = func() string {
+	h := sha256.New()
+	for _, name := range []string{"hold-the-line.js", "hold-the-line.css"} {
+		data, _ := siteFiles.ReadFile("site/assets/" + name)
+		h.Write(data)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:10]
+}()
+
+var holdAssetVersion = regexp.MustCompile(`(/assets/hold-the-line\.(?:js|css))\?v=\w+`)
+
 // serveHoldBoard sends the standalone game page; attrs (data-action etc.) go on <body> for the script.
 func (s *Server) serveHoldBoard(c *gin.Context, attrs string) {
 	page, err := siteFiles.ReadFile("site/assets/hold-the-line.html")
@@ -403,7 +419,9 @@ func (s *Server) serveHoldBoard(c *gin.Context, attrs string) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(strings.Replace(string(page), "<body>", "<body"+attrs+">", 1)))
+	html := holdAssetVersion.ReplaceAllString(string(page), "${1}?v="+holdBuild)
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(strings.Replace(html, "<body>", "<body"+attrs+` data-build="`+holdBuild+`">`, 1)))
 }
 
 // holdProgress records a real run: "start" at the ball's release begins a new run, "heartbeat" keeps the latest
