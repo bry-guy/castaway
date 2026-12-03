@@ -3,7 +3,7 @@
 // the beach, looking out to sea at a board hanging in front of you on two ropes, a ball on it and a hole near
 // each end. The ropes run down to your hands: each thumb holds one rope's grip at the bottom of the screen, and
 // pulling a grip down raises that end of the board; let go and that rope goes slack and its end drops. The phone
-// is your balance: your lean follows the phone's roll in the screen plane directly (GAIN times it); the whole view
+// is your balance: your lean follows the phone's roll in the screen plane directly (leanFor); the whole view
 // tilts with it, and too far a lean is a fall off the beam. The ball waits locked in the board's middle until both
 // ropes are held and you've found level for a moment. Every lean drags the ropes (your hands move with you) and
 // tips the board, and a jerky phone jostles the ball. Ball in a hole, or a fall, ends the run. Every
@@ -22,22 +22,26 @@ const MAX_BOARD = 20 * DEG;    // the board's tilt, at most
 const BALL_G = 3.0;            // the ball's pull along a tilted board, g·sin(tilt) slowed down (m/s²)
 const ROLL = 0.25;             // rolling friction (1/s): it coasts, so a late correction overshoots
 const GAIN = 2.5;              // your lean per unit of phone roll: holding a phone upright is easy, so it's magnified
-const LEAN_TAU = 0.08;         // a light smoothing of the lean (s), so it isn't jittery
+const SMALL_GAIN = 2, SMALL_W = 1.5 * DEG; // extra lean per unit of roll at level, fading out over SMALL_W (gone by ~8°), so a tremor shows
+// The roll's One Euro filter: a low-pass whose cutoff (Hz) rises with speed (Hz per rad/s), so it's steady at rest
+// and has no lag in a turn; EURO_D smooths the speed it reads.
+const EURO_MIN = 1.2, EURO_BETA = 8, EURO_D = 1;
 const WOBBLE = 0.6 * DEG;      // a gentle sway in your stance
 const GYRO_TAU = 2;            // the gyro's roll is pulled toward the gravity roll over this long (s), to cancel drift
 const LEVEL_S = 3;             // the start gate: seconds to find level, both ropes held, before the ball is released
-const FALL_LEAN = 20 * DEG;    // past this you fall off the beam
+const FALL_ROLL = 8 * DEG;     // past this much phone roll's lean you fall off the beam
 const JOLT_MIN = 0.6, JOLT = 0.12; // phone roll faster than this (rad/s) jostles the ball: m/s² per rad/s over it
-const MAX_TILT = 30 * DEG, DEAD = 0.5 * DEG; // phone roll used, and ignored jitter
+const MAX_TILT = 30 * DEG;     // phone roll used
 const STAGE_S = 30;
 // Stage 1's coupling (m of rope per radian of lean); each stage adds to rope sensitivity (thumb → height) and coupling.
 const K0 = 0.15;
-// Wind, in units where 1 is a big gust's typical peak; + blows right. Mild gusts come every few seconds either way;
-// big ones never before BIG_AFTER s, then at most one per BIG_EVERY s window, likelier and stronger each stage.
+// Wind, in units where 1 is a big gust's typical peak; + blows right. Mild gusts come one after another either way,
+// each starting no sooner than the last one starts to fade, so they never stack; big ones never before BIG_AFTER s,
+// then at most one per BIG_EVERY s window, likelier and stronger each stage.
 const WIND_SEED = 1;                    // free play's real-run seed unless ?seed=; a scored game serves its own (data-seed)
-const MILD = 0.3, MILD_EVERY = 3.5;     // mild gusts' peak (×0.6–1) and mean seconds apart, stage 1
+const MILD = 0.3, MILD_RISE = 1.5, MILD_HOLD = 2, MILD_GAP = 3; // mild gusts' peak (×0.6–1); rise (and fall) s, hold MILD_HOLD–+3 s; up to MILD_GAP s more after one starts to fade, stage 1
 const BIG = 1.0, BIG_AFTER = 45, BIG_EVERY = 20, BIG_CHANCE = 0.4; // big gusts: peak (×0.85–1.15), and their chance per BIG_EVERY s window in stage 2
-const BIG_RISE = 1.6;                   // seconds a big gust takes to build (and to die away)
+const BIG_RISE = 2.5, BIG_HOLD = 3;     // seconds a big gust takes to build (and to die away), and holds (to +3 s)
 const WIND_STAGES = 6;                  // the wind stops getting worse after this stage
 // The wind's push on the ball goes with its square, like drag (m/s² at 1 unit): a mild gust nudges it, a big one
 // sends it. It builds up over BALL_LAG s: the ball is heavy, so it creeps rather than blows.
@@ -60,12 +64,12 @@ const WIND_END = 1800; // shortcut: calm after 30 min of run time; generate lazi
 function makeWind(seed, practice) {
   const ev = [], st = (t) => Math.min(practice ? 2 : WIND_STAGES, stageOf(t)) - 1, mild = mulberry32(seed), big = mulberry32(seed ^ 0x5bd1e995);
   for (let t = 1 + 2 * mild(); t < WIND_END;) {
-    const n = st(t), len = 1.6 + 2 * mild(), dir = mild() < 0.5 ? -1 : 1, a = MILD * (0.6 + 0.4 * mild()) * (1 + 0.2 * n);
-    ev.push({ t0: t, rise: len / 2, hold: 0, fall: len / 2, a: dir * a });
-    t += MILD_EVERY / (1 + 0.15 * n) * (0.6 + 0.8 * mild());
+    const n = st(t), hold = MILD_HOLD + 3 * mild(), dir = mild() < 0.5 ? -1 : 1, a = MILD * (0.6 + 0.4 * mild()) * (1 + 0.2 * n);
+    ev.push({ t0: t, rise: MILD_RISE, hold, fall: MILD_RISE, a: dir * a });
+    t += MILD_RISE + hold + MILD_GAP / (1 + 0.15 * n) * mild(); // from its fade on, a new gust only crossfades in
   }
   for (let t = BIG_AFTER; t < WIND_END; t += BIG_EVERY) {
-    const n = st(t), roll = big(), at = t + big() * (BIG_EVERY - 2 * BIG_RISE - 2), dir = big() < 0.5 ? -1 : 1, k = 0.85 + 0.3 * big(), hold = 1 + big();
+    const n = st(t), roll = big(), at = t + big() * (BIG_EVERY - 2 * BIG_RISE - BIG_HOLD - 3), dir = big() < 0.5 ? -1 : 1, k = 0.85 + 0.3 * big(), hold = BIG_HOLD + 3 * big();
     if (roll < Math.min(0.8, BIG_CHANCE + 0.15 * (n - 1))) ev.push({ t0: at, rise: BIG_RISE, hold, fall: BIG_RISE, a: dir * BIG * k * (1 + 0.1 * (n - 1)), big: true });
   }
   return ev.sort((a, b) => a.t0 - b.t0);
@@ -73,7 +77,7 @@ function makeWind(seed, practice) {
 const smooth = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 function windAt(ev, t) { // the gusts overlapping t, each eased in and out
   let lo = 0, hi = ev.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (ev[m].t0 < t - 8) lo = m + 1; else hi = m; } // no gust lasts 8 s
+  while (lo < hi) { const m = (lo + hi) >> 1; if (ev[m].t0 < t - 12) lo = m + 1; else hi = m; } // no gust lasts 12 s
   let w = 0;
   for (let i = lo; i < ev.length && ev[i].t0 <= t; i++) {
     const e = ev[i], u = t - e.t0;
@@ -94,6 +98,22 @@ function fuseRoll(est, rate, grav, dt) {
   if (grav != null) est += Math.atan2(Math.sin(grav - est), Math.cos(grav - est)) * (1 - Math.exp(-dt / GYRO_TAU));
   return est;
 }
+// The gyro's latest sample { est, rate (deg/s), at (s) } carried forward to now at its rate, so the roll moves every
+// frame between samples (at most 50 ms on, if the samples stop).
+const gyroRollAt = (g, now) => g.est - g.rate * DEG * Math.min(0.05, Math.max(0, now - g.at));
+// One Euro filter (Casiez et al. 2012): call it with each reading and the seconds since the last one.
+function oneEuro() {
+  let x = null, dx = 0;
+  const a = (fc, dt) => 1 / (1 + 1 / (2 * Math.PI * fc * dt));
+  return (v, dt) => {
+    if (x == null || !(dt > 0)) return (x ??= v);
+    dx += ((v - x) / dt - dx) * a(EURO_D, dt);
+    return (x += (v - x) * a(EURO_MIN + EURO_BETA * Math.abs(dx), dt));
+  };
+}
+// Your lean for a phone roll: GAIN times it, plus SMALL_GAIN more near level fading out over a few degrees.
+const leanFor = (phi) => GAIN * phi + SMALL_GAIN * SMALL_W * Math.tanh(phi / SMALL_W);
+const FALL_LEAN = leanFor(FALL_ROLL);
 // The phone's roll in the screen plane, + right side down: the direction of gravity across the screen, from
 // deviceorientation's beta and gamma. Up in the phone's frame is (−sin γ cos β, sin β, cos γ cos β) whatever alpha
 // is, so turning about the vertical changes nothing; near flat it has no direction (null). tipBack: how far the
@@ -123,7 +143,7 @@ function physics(s, inp, dt, stage, gated) {
   const wind = gated ? 0 : windAt(s.wind, s.t);
   s.wb += (wind * Math.abs(wind) - s.wb) * (1 - Math.exp(-dt / BALL_LAG));
   const wobble = gated ? 0 : WOBBLE * (Math.sin(1.3 * s.t + s.w) + 0.7 * Math.sin(2.9 * s.t + 2 * s.w)) / 1.7;
-  s.lean += (GAIN * inp.phi + wobble - s.lean) * (1 - Math.exp(-dt / LEAN_TAU)); // direct: no spin
+  s.lean = leanFor(inp.phi) + wobble; // direct: no spin, no lag (the roll is filtered)
   if (gated) { s.x = 0; s.v = 0; return null; }
   const jolt = Math.max(0, Math.abs(inp.phiV || 0) - JOLT_MIN) * Math.sign(inp.phiV || 0);
   s.v += (BALL_G * Math.sin(tilt(s, tu.k)) - ROLL * s.v + JOLT * jolt + WIND_BALL * s.wb) * dt;
@@ -157,27 +177,30 @@ const sx = (x) => W / 2 + x * scale, sy = (y) => L.board - (y - RANGE / 2) * sca
 // ---- tilt: the phone's roll about the screen normal, relative to a calibrated "level": the gyro fused with the
 // gravity roll (fuseRoll), or the gravity roll alone (as in Stack 'Em Up) with no gyro or with ?tilt=gravity.
 const GRAVITY_ONLY = new URLSearchParams(location.search).get("tilt") === "gravity";
-let raw = null, cal = 0, fake = null, sensed = false, fused = null, gyroAt = 0;
+let raw = null, cal = 0, fake = null, sensed = false;
+const g = { est: null, rate: 0, at: 0 }, euro = oneEuro();
 addEventListener("deviceorientation", (e) => {
   if (e.beta == null || e.gamma == null) return;
   raw = { b: e.beta * DEG, g: e.gamma * DEG }; sensed = true;
 });
 addEventListener("devicemotion", (e) => {
-  const rate = e.rotationRate?.alpha, now = performance.now();
+  const rate = e.rotationRate?.alpha, now = performance.now() / 1000;
   if (rate == null || GRAVITY_ONLY) return;
-  const dt = gyroAt ? Math.min(0.1, (now - gyroAt) / 1000) : 0; // not e.interval: its units differ between browsers
-  gyroAt = now; fused = fuseRoll(fused, dt ? rate : 0, raw ? screenRoll(raw.b, raw.g) : null, dt);
+  // Each sample's own period (ms per the spec, s on iOS), unless samples were dropped; not the uneven gaps between
+  // handler calls, which made the steps uneven.
+  const iv = e.interval > 1 ? e.interval / 1000 : e.interval, gap = g.at ? now - g.at : 0;
+  const dt = Math.min(0.1, iv > 0 && gap < 1.8 * iv ? iv : gap);
+  g.est = fuseRoll(g.est, (g.rate + rate) / 2, raw ? screenRoll(raw.b, raw.g) : null, g.est == null ? 0 : dt);
+  g.rate = rate; g.at = now;
 });
-const gyro = () => fused != null && performance.now() - gyroAt < 500;
-const roll = () => (gyro() ? fused : raw ? screenRoll(raw.b, raw.g) : null);
+const gyro = () => g.est != null && performance.now() / 1000 - g.at < 0.5;
+const roll = () => (gyro() ? gyroRollAt(g, performance.now() / 1000) : raw ? screenRoll(raw.b, raw.g) : null);
 function level() { const r = roll(); if (r != null) cal = r; }
-function readPhi(prev) {
+function readPhi(prev, dt) { // every frame, so the view moves every frame
   if (fake != null) return fake;
   const r = roll();
   if (r == null) return prev;
-  let d = Math.atan2(Math.sin(r - cal), Math.cos(r - cal));
-  d = Math.abs(d) < DEAD ? 0 : d - Math.sign(d) * DEAD;
-  return clamp(d, -MAX_TILT, MAX_TILT);
+  return clamp(euro(Math.atan2(Math.sin(r - cal), Math.cos(r - cal)), dt), -MAX_TILT, MAX_TILT);
 }
 
 // ---- thumbs: a touch on the left half holds the left rope's grip, the right half the right one; lower = more pull ----
@@ -515,7 +538,7 @@ let last = performance.now(), acc = 0;
 const STEP = 1 / 240;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; acc += dt; frameDt = dt;
-  const prev = phi; phi = readPhi(phi);
+  const prev = phi; phi = readPhi(phi, dt);
   if (dt > 0) phiV += ((phi - prev) / dt - phiV) * (1 - Math.exp(-dt / 0.08));
   while (acc >= STEP) { step(STEP); acc -= STEP; }
   if (phase === "run") $("time").textContent = fmt(s.t * 1000);
