@@ -21,7 +21,7 @@ import (
 )
 
 // Pick Your Champion: from the merge each player picks one castaway still in the game, any time until the round
-// locks (the finale); picks are visible to everyone after that. Picks are one and done: a pick is never changed,
+// locks (the finale); everyone's picks are visible all along. Picks are one and done: a pick is never changed,
 // even once that castaway is out. A challenge awards the pickers of its winners who held that pick by
 // 8:15pm on the episode's night (championPickLead); later picks score from the next episode.
 
@@ -80,7 +80,7 @@ func (s *Server) loadChampionRound(ctx context.Context, instanceID uuid.UUID) (*
 	return &r, err
 }
 
-// championPicks lists everyone's picks (callers show them only after the lock) and the viewer's own.
+// championPicks lists everyone's current picks and the viewer's own.
 func (s *Server) championPicks(ctx context.Context, instanceID uuid.UUID, discordUserID string) (all []championPick, mine string, err error) {
 	rows, err := s.pool.Query(ctx, `SELECT p.name, c.name, COALESCE(p.discord_user_id = $2, false) FROM champion_picks cp
 		JOIN instances i ON i.id = cp.instance_id JOIN participants p ON p.id = cp.participant_id JOIN contestants c ON c.id = cp.contestant_id
@@ -202,7 +202,7 @@ func (s *Server) putChampionPickAPI(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"contestant": name})
 }
 
-// getChampionRound shows the round and, once locked, everyone's picks.
+// getChampionRound shows the round and everyone's picks.
 func (s *Server) getChampionRound(c *gin.Context) {
 	instanceID, ok := parseUUIDPath(c, "instanceID")
 	if !ok || !s.requireInstanceAdminRequest(c, instanceID) {
@@ -214,7 +214,7 @@ func (s *Server) getChampionRound(c *gin.Context) {
 		return
 	}
 	var picks []championPick
-	if err == nil && !s.now().Before(round.LocksAt) {
+	if err == nil {
 		picks, _, err = s.championPicks(c.Request.Context(), instanceID, "")
 	}
 	if err != nil {
@@ -234,8 +234,7 @@ type championHeldPick struct {
 }
 
 // getChampionPicks is an admin's lookup of who held which Champion at a moment (?at=RFC3339, default now), e.g. to
-// name a castaway's pickers. ?contestant= narrows it to one castaway by name or ID. Unlike the round, it isn't hidden
-// before the lock.
+// name a castaway's pickers. ?contestant= narrows it to one castaway by name or ID.
 func (s *Server) getChampionPicks(c *gin.Context) {
 	instanceID, ok := parseUUIDPath(c, "instanceID")
 	if !ok || !s.requireInstanceAdminRequest(c, instanceID) {
@@ -364,7 +363,7 @@ type championView struct {
 	Mine         string
 	MineOut      bool // before the lock: their pick has been voted out
 	Options      []string
-	Picks        []championPick // everyone's, after the lock
+	Picks        []championPick // everyone's current picks
 	Message      string
 }
 
@@ -451,9 +450,8 @@ func (s *Server) renderChampion(c *gin.Context, message string) {
 	if err == nil {
 		all, view.Mine, err = s.championPicks(ctx, id, data.User.DiscordUserID)
 	}
-	if view.Locked {
-		view.Picks = all
-	} else if err == nil {
+	view.Picks = all
+	if !view.Locked && err == nil {
 		var active []draftparse.Contestant
 		active, err = s.activeContestants(ctx, id)
 		for _, a := range active {
@@ -490,4 +488,25 @@ func (s *Server) putChampionPickOverride(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"contestant": name})
+}
+
+type profileChampion struct {
+	Name     string
+	PickedAt time.Time
+}
+
+// profileChampions is a player's Champion picks, current first, then earlier ones.
+func (s *Server) profileChampions(ctx context.Context, participantID string) ([]profileChampion, error) {
+	rows, err := s.pool.Query(ctx, `SELECT COALESCE(c.short_name, c.name), l.picked_at FROM champion_pick_log l
+		JOIN participants p ON p.id = l.participant_id JOIN contestants c ON c.id = l.contestant_id
+		WHERE p.public_id = $1 ORDER BY l.picked_at DESC`, participantID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (profileChampion, error) {
+		var pick profileChampion
+		err := row.Scan(&pick.Name, &pick.PickedAt)
+		pick.PickedAt = easternTime(pick.PickedAt)
+		return pick, err
+	})
 }
