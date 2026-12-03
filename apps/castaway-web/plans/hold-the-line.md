@@ -1,17 +1,27 @@
-# Hold the Line (admin prototype)
+# Hold the Line (weekly game)
 
-Status: in-progress
+Status: done
 
 ## Goal
 
 A phone-only endurance game based on the latest episode's challenge: castaways stood on a balance beam holding two
 ropes that lift either end of a board, keeping a ball rolling on the board away from a hole near each end, for as
-long as they could. This is a client-only prototype to find out whether it's fun; nothing is scored or saved.
+long as they could. Built as an admin-only prototype, then made Season 51's week 11 scored game.
 
 ## Scope
 
-- `GET /games/hold-the-line`, instance admins only; everyone else gets a 404. Linked from an admin-only "Test Hold
-  the Line" panel on /games. No migration, scoring, server saves, probst or seasons changes.
+- `GET /games/hold-the-line[/:gameID]` (the open game, else the latest): episode, rules, opens/closes, your best
+  and run count, a Play button while open (`?play=1` serves the board with `data-action`, `data-seed` and
+  `data-best`), and the results table once scored. Listed on /games like the other scored games.
+- Free play (`?practice=1`, the board with no `data-action`): for everyone once any Hold the Line game has closed,
+  always for admins (they also get its card in the hub's Free play section).
+- Migration 049: `hold_games` (episode, opens/cutoff, `wind_seed` drawn at random when the row is created and kept
+  on a reschedule, resolved_at) and `hold_runs` (started_at, heartbeat_at, ended_at, cause ball/fell).
+- Admin: `POST /instances/:instanceID/hold-games` (create, or reschedule before anyone plays),
+  `POST /hold-games/:gameID/resolve`; cutoff resolution runs with the other games. Game results type
+  `hold_the_line` (place, points, place_points, long_points, time_ms = best run, runs); ledger award key
+  `hold_the_line`; profile line "best · N runs · +pts"; listed in scheduled games for probst.
+- Probst: `season apply` type `hold_the_line`, `games/hold_the_line.md`, next-game 🪢; `seasons/51.yaml` week 11.
 - Page: `site/assets/hold-the-line.{html,js,css}`, sharing Tilt Table's card, HUD and stamp styles and Stack 'Em
   Up's portrait layout ("Turn your phone upright" in landscape).
 
@@ -47,8 +57,8 @@ long as they could. This is a client-only prototype to find out whether it's fun
   radian of lean in stage 1): rolling the phone to balance tips the board, and the thumbs compensate.
 - Jostle: rolling the phone faster than about 35°/s pushes the ball along the board, so jerky moves cost you.
 - Wind: a deterministic timeline of gusts made from a seed (mulberry32) and indexed by run time, so everyone on the
-  same seed gets exactly the same wind. The real run's seed is `?seed=` or a fixed default; when this becomes a
-  scored game, each game row should store its own seed and serve it to the page. Practice gets a random seed
+  same seed gets exactly the same wind. A scored game's real runs use its row's seed (`data-seed`); free play's
+  real run uses `?seed=` or a fixed default. Practice gets a random seed
   each time so nobody learns the real run's wind by heart. Mild gusts every few seconds either way; big gusts
   never in the first 45 s, then at most one per 20 s window, likelier and stronger each stage (capped at stage 6;
   practice stays at stage 2's wind). Every gust eases in and out. The wind pushes only the ball, not you, with
@@ -73,7 +83,18 @@ long as they could. This is a client-only prototype to find out whether it's fun
     barely moving); a "Start the real run" button sits under the Practice banner. The Level button recalibrates.
   - Real run: "Hold still" (calibrates), 3-2-1 with the same coaching showing, then grab the ropes, find level,
     release: the timer and the seeded wind start at the release, so everyone's wind lines up. The end card shows
-    time, cause, stage and best time (kept in `localStorage` on the phone), with Practice and Try again.
+    time, cause, stage and best time, with Practice, Try again and "Done for now" (back to the game's page). In
+    free play the best is kept in `localStorage` on the phone; in a scored game it's the server's.
+  - Scored (unlimited real runs while open; the best counts): the server keeps the clock. The page posts
+    `{"event":"start"}` to `/games/hold-the-line/:gameID/progress` at the ball's release, `heartbeat` every 2 s
+    and `{"event":"end","cause":"ball"|"fell"}` when the run is over (letting go of both ropes is "ball"). A run
+    lasts from start to end, capped at its last heartbeat + 2.5 s, so a closed tab, a reload or a long stall in
+    the background ends it there (a heartbeat after that is refused; a late end still counts only to the cap).
+    Only the player's latest run takes heartbeats and an end. The end card shows the server's time.
+    shortcut: the physics runs on the phone, so a determined player could post a fake run, as with Tilt Table and
+    Stack 'Em Up.
+- Points: players rank by best time in tenths, longest first (ties share the place, dense): longest +3, second
+  longest +2, and +1 to everyone whose best is more than 15.0 s (exactly 15.0 doesn't), on top of place points.
   - Fixed-step physics (240 Hz) in a `requestAnimationFrame` loop.
 - `?debug` on a desktop: arrow keys tilt the phone a degree at a time; the mouse sets a rope and leaves it held;
   `__htl.seek(t)` jumps the run clock (and the wind with it).
@@ -93,5 +114,3 @@ run and holds the clock and wind; the gyro fusion follows a screen-plane turn 1:
 - Is it fun, and is GAIN 2.5 right? Does the gyro's sign and scale match on iOS and Android (compare with
   `?tilt=gravity`)? Tune on device.
 - Is a 0.6 s warning from the flag and streaks enough to brace for a big gust?
-- If it becomes a weekly game: a server clock and saves like Stack 'Em Up, a wind seed per game row, and points
-  for the longest times.
