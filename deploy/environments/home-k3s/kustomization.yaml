@@ -22,10 +22,10 @@ patches:
 images:
   - name: ghcr.io/bry-guy/castaway-web
     newName: ghcr.io/bry-guy/castaway-web
-    digest: sha256:241dfd90c0ba5b3e0344a5d29847012098a3a3917928f8cb7558330f2b8d4acf
+    digest: sha256:7cfa1f53377c3d4da73607e7ab3a8107f90240d64d80aee71c1c729e2dd34d1c
   - name: ghcr.io/bry-guy/castaway-discord-bot
     newName: ghcr.io/bry-guy/castaway-discord-bot
     digest: sha256:5fe88ee702956256ea6b28dad306be58b063fdef3c70a10271959dc6e23170e4
   - name: ghcr.io/bry-guy/probst
     newName: ghcr.io/bry-guy/probst
-    digest: sha256:87eee1cb79a36499f5d53bfdb9876041cec210e844633353704a4b40134eb6b9
+    digest: sha256:02f5a12d02da91894ab625c7a59675dd4b7b860c4fea44447978d2f925f738c9
