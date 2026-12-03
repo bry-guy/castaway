@@ -85,9 +85,25 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
   in a big gust, and white streaks blow across the screen the way the wind blows (more, longer, thicker and faster
   with the wind; they used to slip left every frame whatever the wind). Both flip with the wind and show it 0.6 s
   before it pushes, so you can pre-tip the board. + wind blows right and pushes the ball right.
-- Sway: the board sways on its ropes all the time, wind or no wind: three slow sines (9.1, 4.3 and 2.3 s periods)
-  with phases from the wind seed, so everyone on a seed gets the same sway, easing in over 2 s from the release, at
-  most 2.5° of tilt. Hands dead still in a calm, it rolls the ball into a hole within a minute on half the seeds.
+- Sway: the board sways on its ropes all the time, wind or no wind, at most 2.5° of tilt, easing in over 2 s from
+  the release. It's three slow sines (base periods 9.1, 4.3 and 2.3 s) whose rates and shared size wander on smooth
+  seeded noise (quintic-eased random knots 5 s apart; 7 s for the size): each sine runs up to 60% faster or slower
+  than its base, and the size drifts between 30% and 100%, so it never settles into a rhythm (seed 5 over 5 min: 10 s
+  peaks 0.85–2.1°, upward crossings 1.3–9.8 s apart). Phases and noise come from the wind seed, so everyone on a seed
+  gets the same sway.
+- Stumbles: now and then something knocks you sideways. "Whoa!" pops up in the sky on the side you're about to tip
+  toward, with a soft glow and a down-arrow over the other rope (lower that side of the phone to push back), 0.7 s
+  before your lean gets an extra push that way, smoothstepped up to its angle over its ramp and held. Your own roll
+  still counts, so you push back the whole time. The push's lurch through your hands also kicks the ball its way
+  (2.5 m/s per radian of push, spread over the ramp), and the lean drags the ropes as usual, so an uncountered
+  stumble drops the ball: the first in about 2 s, later ones in 0.7 s. Once the push is in and your net lean has
+  stayed within 1° of level for 0.2 s, "Level!": the push and your correction go together (where you now hold the
+  phone becomes level, any leftover easing out over 0.3 s), so you're level without holding the correction and the
+  view doesn't jump. Not level by the next stumble? Its push lands on top of the last one's. Seeded like the wind
+  (practice: random): the first 15–20 s in, then one every 12–25 s, the gaps up to 30% shorter and the pushes deeper
+  and quicker as the run goes on, from about 5° over 1.2 s to 20° over 0.4 s at 120 s (practice stops at stage 2's).
+  Before 75 s none peaks in a big gust's hold (it moves to after the gust), and never three the same way in a row,
+  since each Level! moves where level is held.
 - Stages: every 30 s a new stage ("Stage 2: hands down the rope", shown up in the sky, clear of the board) raises rope sensitivity (+15%) and coupling
   (+25%) per stage, and the wind gets gustier. The HUD shows time (tenths), stage and best time.
 - Start gate, in practice and the real run and after every practice respawn: the ball sits locked in the board's
@@ -119,18 +135,23 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
   held; `__htl.seek(t)` jumps the run clock (and the wind with it). `?debug=1` on a phone keeps normal play. Both
   show a readout top left: the build hash and the live path (`orientation`, or `gravity` as the fallback), the
   phone's turn rates about its x, y and z axes from the orientation (deg/s; z is the screen normal), the raw
-  rotationRate alpha/beta/gamma (for comparison only), the tip back and gravity roll, then the roll and the lean.
+  rotationRate alpha/beta/gamma (for comparison only), the tip back and gravity roll, the roll, the lean and the
+  stumbles' trim (how far level has moved), then the stumble: in how long the next one comes (or `push`, or `hold`
+  with how long you've been level), its run time, signed angle and ramp.
 
 ## Tuning
 
 Constants are at the top of `hold-the-line.js`. A node self-check (not committed,
 `artifacts/hold-the-line-play-check.js`) runs the physics block from the release on 20 seeds with simulated players:
-they see the state 300 or 150 ms late, steer the ball back with their thumbs (PD, the phone still) tilting the board
-at most 7° or 11.5°, with a smooth thumb tremor (5% or 3% of the grip's travel) that later stages' touchier ropes
-magnify. With no input the run ends in 0.2 s. 300 ms: 55–114 s, median 76 (every seed past 15 s). 150 ms: 57–114 s,
-median 77. Every run ends in a big gust: in this model the gust that outgrows the player's reach ends it, so reaction
-time barely separates players; real play will decide whether the +3/+2 stay competitive. Before this change the
-300 ms player survived 4 minutes on every seed. The older self-check (`artifacts/hold-the-line-check.js`, PR #23's
+they see the state 300 or 150 ms late, steer the ball back with their thumbs (PD, not allowing for the lean's drag)
+tilting the board at most 7° or 11.5°, with a smooth thumb tremor (5% or 3% of the grip's travel) that later stages'
+touchier ropes magnify, and roll the phone back against the lean they see (outside a 0.4° deadband, the lean gone in
+about 0.5 or 0.3 s, a 0.1° tremor). They don't use the "Whoa!" warning, so real players should do better. With no
+input the run ends in 0.2 s. 300 ms: 42–79 s, median 61 (every seed past 15 s; 9 of 20 end mid-stumble). 150 ms:
+56–96 s, median 83 (4 of 20 mid-stumble); the faster player's median is about 35% longer. Before stumbles (PR #26)
+both lasted a median of 76–77 s, every run ending in a big gust. Holding the phone still (thumbs only) the 300 ms
+player lasts a median of 58 s. Hands and phone dead still on a calm board, the first stumble drops the ball (15–22 s).
+The older self-check (`artifacts/hold-the-line-check.js`, PR #23's
 gyro era) also found: 8.5° of roll falls off the beam. The gate never ends a run and holds the clock
 and wind. Feel, 60 Hz samples and 120 Hz frames: a 60°/s turn lags 24 ms, a 0.3° 9 Hz tremor shows 0.05° rms of its
 0.21°, and a 10° sway has no steps.
