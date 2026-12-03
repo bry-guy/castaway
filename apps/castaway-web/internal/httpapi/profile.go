@@ -44,6 +44,7 @@ type profileView struct {
 	DraftHidden            string
 	Seasons                []profileSeason
 	Games                  []profileGame
+	Champion               []profileChampion // current pick first
 }
 
 type leaderboardRow struct {
@@ -189,6 +190,9 @@ func (s *Server) renderProfile(c *gin.Context, data sitePageData, participantID 
 	}
 	if err == nil {
 		view.Games, err = s.profileGames(ctx, participantID)
+	}
+	if err == nil {
+		view.Champion, err = s.profileChampions(ctx, participantID)
 	}
 	if err != nil {
 		c.String(http.StatusInternalServerError, "could not load the page")
