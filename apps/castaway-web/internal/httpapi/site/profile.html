@@ -17,6 +17,8 @@
 {{else}}<p class="muted">Unavailable</p>{{end}}</section>
 <section class="profile-card" aria-labelledby="draft-heading"><h2 id="draft-heading">Draft <span class="info" tabindex="0" role="img" aria-label="How picks score" title="Each pick scores its castaway's finishing value (last place 1, up to the winner) minus how far your pick was from where they finished: (+value − distance), never below 0.">ⓘ</span></h2>
 {{if .DraftHidden}}<p class="muted">{{.DraftHidden}}</p>{{else}}<ol class="draft-list">{{range .Draft}}<li value="{{.Position}}">{{if .Eliminated}}<em>{{.Name}}</em>{{else}}{{.Name}}{{end}}{{if .Scored}} <span class="muted small" title="(+{{.Value}} − {{.Distance}})">+{{.Points}}</span>{{end}}</li>{{end}}</ol>{{end}}</section>
+{{if .Champion}}<section class="profile-card" aria-labelledby="champion-heading"><h2 id="champion-heading">Champion</h2>
+<ul class="season-list">{{range $i, $p := .Champion}}<li><span>{{if $i}}{{$p.Name}}{{else}}<b>{{$p.Name}}</b>{{end}}</span><span class="muted">{{$p.PickedAt.Format "Jan 2"}}</span></li>{{end}}</ul></section>{{end}}
 </div>
 {{if .Games}}<section aria-labelledby="games-heading"><h2 id="games-heading">Games</h2>
 <ul class="season-list">{{range .Games}}<li><span><a href="{{.URL}}">Episode {{.Episode}} · {{.Kind}}</a></span><span class="muted">{{.Result}}</span></li>{{end}}</ul></section>{{end}}

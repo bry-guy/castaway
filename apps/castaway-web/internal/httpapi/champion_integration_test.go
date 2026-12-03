@@ -122,8 +122,8 @@ func TestChampionPicks(t *testing.T) {
 	pick("9999", "Zed", 403)                                                                                                   // not a player here
 	call("PUT", "/discord/guilds/7001/channels/7999/champion-pick", `{"discord_user_id":"1001","contestant":"Xena"}`, "", 404) // unbound channel
 	call("PUT", "/discord/guilds/7001/channels/7003/champion-pick", `{"discord_user_id":"1001","contestant":"Xena"}`, "", 409) // other season: no round
-	if picks := call("GET", path+"/champion-round", "", "admin", 200)["picks"]; picks != nil {
-		t.Fatalf("picks visible before lock: %v", picks)
+	if picks, ok := call("GET", path+"/champion-round", "", "admin", 200)["picks"].([]any); !ok || len(picks) != 3 {
+		t.Fatalf("picks before lock = %v", picks)
 	}
 
 	// Episode 8 (from the wiki): Zed wins a reward, then is voted out. Cat's reward stands, including when the
@@ -167,8 +167,8 @@ func TestChampionPicks(t *testing.T) {
 	}
 }
 
-// The website: pick from a select of castaways still in the game, change it, then see everyone's picks after
-// the lock; players outside the season can't pick.
+// The website: pick from a select of castaways still in the game and see everyone's picks, before and after the
+// lock; a player's profile shows their Champion history; players outside the season can't pick.
 func TestChampionPage(t *testing.T) {
 	ctx, pool := integrationPool(t)
 	defer pool.Close()
@@ -177,8 +177,10 @@ func TestChampionPage(t *testing.T) {
 	instance := createInstanceForTest(t, ctx, q, "Champion page", 51)
 	instanceID := uuid.UUID(instance.ID.Bytes).String()
 	now := time.Date(2030, 11, 1, 12, 0, 0, 0, time.UTC)
+	players := map[string]string{}
 	for _, user := range []string{"amy", "ben"} {
 		p := createParticipantForTest(t, ctx, q, instance.ID, user)
+		players[user] = uuid.UUID(p.ID.Bytes).String()
 		if _, err := pool.Exec(ctx, `UPDATE participants SET discord_user_id = $2 WHERE public_id = $1`, p.ID, user); err != nil {
 			t.Fatal(err)
 		}
@@ -233,8 +235,18 @@ func TestChampionPage(t *testing.T) {
 	}
 	serve("POST", "/games/champion", "contestant=Xena+Warrior", "ben", 200)
 	serve("POST", "/games/champion", "contestant=Xena+Warrior", "outsider", 403)
-	if page := serve("GET", "/games/champion", "", "amy", 200); strings.Contains(page, "ben") {
-		t.Fatal("picks visible before the lock")
+	if page := serve("GET", "/games/champion", "", "amy", 200); !strings.Contains(page, "<td>ben</td><td>Xena Warrior</td>") || !strings.Contains(page, "<td>amy</td><td>Yuri Gagarin</td>") {
+		t.Fatalf("picks hidden before the lock: %s", page)
+	}
+	// Profiles show the current Champion first, then earlier picks (an admin override leaves one behind).
+	if _, err := pool.Exec(ctx, `INSERT INTO champion_pick_log (instance_id, participant_id, contestant_id, picked_at)
+		SELECT cp.instance_id, cp.participant_id, c.id, cp.picked_at - interval '1 day' FROM champion_picks cp
+		JOIN participants p ON p.id = cp.participant_id JOIN contestants c ON c.name = 'Xena Warrior' WHERE p.public_id = $1`, players["amy"]); err != nil {
+		t.Fatal(err)
+	}
+	if page := serve("GET", "/players/"+players["amy"], "", "ben", 200); !strings.Contains(page, `<h2 id="champion-heading">Champion</h2>
+<ul class="season-list"><li><span><b>Yuri Gagarin</b></span><span class="muted">Nov 1</span></li><li><span>Xena Warrior</span><span class="muted">Oct 31</span></li></ul>`) {
+		t.Fatalf("profile Champion: %s", page)
 	}
 	// Yuri is voted out before the lock: amy keeps him (one and done) and gets no form.
 	if _, err := pool.Exec(ctx, `INSERT INTO outcome_positions (instance_id, position, contestant_id)
