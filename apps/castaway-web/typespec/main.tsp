@@ -120,6 +120,17 @@ op createStackGame(
 @post
 op resolveStackGame(@path gameID: string): { awards: Record<int32>; } | ErrorResponse;
 
+@route("/instances/{instanceID}/hold-games")
+@post
+op createHoldGame(
+  @path instanceID: string,
+  @body body: { episode_number: int32; opens_at: utcDateTime; cutoff_at: utcDateTime; },
+): ButtonGame | ErrorResponse;
+
+@route("/hold-games/{gameID}/resolve")
+@post
+op resolveHoldGame(@path gameID: string): { awards: Record<int32>; } | ErrorResponse;
+
 model TrackPlay {
   participant_id: string;
   name: string;

@@ -64,7 +64,7 @@ weeks:
   8: {game: {type: stack_em_up}}   # the original, harder build: finishing it is +1 and nothing else (castaway-web stackOriginalGame); replayed on the easier build in week 9
   9: {game: {type: stack_em_up}}   # Stack 'Em Up, created by hand to open Wed Nov 18 10:00 (not via `season apply`, which would move it to 8pm): +1 finishing, fastest +3, second +2
   10: {game: none}   # Pick Your Champion (reopened; see scoring.champion) is the week's game
-  11: {game: TBD}
+  11: {game: {type: hold_the_line}}   # Hold the Line, created after the Dec 2 episode by `season apply --week 11` (opens_at Wed Dec 2 8:00pm, so it's open as soon as it's created): +3 longest, +2 second, +1 over 15 s
   12: {game: TBD}
   13: # finale: last game is the finale event; final scores the following Wednesday
     game: {type: event, name: TBD, tbd: true}   # e.g. finale bingo — one simple thing
