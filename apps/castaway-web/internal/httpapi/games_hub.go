@@ -359,6 +359,11 @@ func (s *Server) profileGames(ctx context.Context, participantID string) ([]prof
 		return nil, err
 	}
 	games = append(games, stack...)
+	hold, err := s.holdProfileGames(ctx, participantID)
+	if err != nil {
+		return nil, err
+	}
+	games = append(games, hold...)
 	sort.SliceStable(games, func(i, j int) bool {
 		if games[i].Episode != games[j].Episode {
 			return games[i].Episode > games[j].Episode

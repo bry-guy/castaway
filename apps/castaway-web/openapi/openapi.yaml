@@ -1042,6 +1042,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
+  /hold-games/{gameID}/resolve:
+    post:
+      operationId: resolveHoldGame
+      parameters:
+        - name: gameID
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      awards:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          format: int32
+                    required:
+                      - awards
+                  - $ref: '#/components/schemas/ErrorResponse'
   /instances:
     get:
       operationId: listInstances
@@ -2518,6 +2544,44 @@ paths:
                       - players
                       - tribes
                   - $ref: '#/components/schemas/ErrorResponse'
+  /instances/{instanceID}/hold-games:
+    post:
+      operationId: createHoldGame
+      parameters:
+        - name: instanceID
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ButtonGame'
+                  - $ref: '#/components/schemas/ErrorResponse'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                episode_number:
+                  type: integer
+                  format: int32
+                opens_at:
+                  type: string
+                  format: date-time
+                cutoff_at:
+                  type: string
+                  format: date-time
+              required:
+                - episode_number
+                - opens_at
+                - cutoff_at
   /instances/{instanceID}/individual-pony/immunity:
     post:
       operationId: recordIndividualPonyImmunity

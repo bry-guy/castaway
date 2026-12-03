@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Hold the Line: `season apply` creates `hold_the_line` games (`POST /instances/:id/hold-games`) for weeks set to `type: hold_the_line`; the scores post renders `games/hold_the_line.md` from each player's best `time_ms`, `place_points` and `long_points` (+1 over 15 s); `next-game.md` shows 🪢; `correct --game hold_the_line` works.
 - Reconcile wiki fallback is now a proposal: only if survivoR still isn't complete `automation.wiki_fallback_after` (default `48h`, `off` disables) after air time does the job build the import from the Survivor wiki, and it DMs it to the admins for a "yes" instead of recording it (one DM per episode unless the wiki's results change). The `survivor-behind` message is gone; `import-proposal.md` takes `Source` and `Behind`.
 - Reconcile notices when the image's season file (main's `seasons/`) differs from the synced config and DMs the admins the changes, any sync refusal and the `probst season sync` command (`messages/season-file-changed.md`), once per file version and in the daily reminder until synced. `season sync`'s dry run lists the same changes.
 - Wiki imports give a team's reward ("Purple Team (Devin, Eric, ...)") to its members. `probst episode import N --replace` redoes an episode imported from the wiki or by hand, e.g. after a wiki fix.

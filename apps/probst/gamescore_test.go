@@ -61,6 +61,12 @@ func TestGameSectionsRender(t *testing.T) {
 			{"name":"Bo","tribe_emoji":"🟡","points":3,"place":2,"place_points":2,"finished":true,"time_ms":83460,"height":8,"drops":4},
 			{"name":"Cy","tribe_emoji":"🟣","points":0,"height":5,"drops":1}]}`,
 			[]string{"🪵 **Stack 'Em Up**:", "🟣 Ann (+4) · 0:30.0 🥇 +3\n🟡 Bo (+3) · 1:23.4 🥈 +2"}},
+		"hold_the_line": {`{"players":[
+			{"name":"Ann","tribe_emoji":"🟣","points":4,"place":1,"place_points":3,"long_points":1,"time_ms":83460,"runs":5},
+			{"name":"Bo","tribe_emoji":"🟡","points":2,"place":2,"place_points":2,"time_ms":14990,"runs":1},
+			{"name":"Cy","tribe_emoji":"🟣","points":1,"place":3,"long_points":1,"time_ms":15100,"runs":2},
+			{"name":"Di","tribe_emoji":"🟡","points":0,"place":4,"time_ms":3000,"runs":1}]}`,
+			[]string{"🪢 **Hold the Line**:", "🟣 Ann (+4) · 1:23.4 🥇 +3 ⏱️ +1\n🟡 Bo (+2) · 0:14.9 🥈 +2\n🟣 Cy (+1) · 0:15.1 ⏱️ +1"}},
 	}
 	for game, c := range cases {
 		var f seasonFile
