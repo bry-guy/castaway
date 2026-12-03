@@ -235,6 +235,11 @@ Champion (locks when Episode N+1 airs) and syncs. A merge set late can move the 
 `episode sync` skips tribe challenges. Commit the file change. Post the merge announcement yourself (it
 must contain "Pick Your Champion" so replies to it count as picks).
 
+**Picks:** `probst champion picks --instance ID [--at "2026-11-25 20:15"] [--contestant NAME]` prints each castaway
+with the players who held them at that ET time (default now): each player's latest pick made by then, the one a
+challenge scores. `--contestant` takes a name or ID; `--json` prints the API result. Unlike the website, it shows
+picks before the lock too, e.g. to name a castaway's pickers in the scores post.
+
 `probst season reconcile FILE` still runs a file directly for local testing. Each successful scheduled run
 stamps a heartbeat; if none lands for 30 minutes, admins get a DM (once per stall).
 It only acts when the file has `automation: {enabled: true}` (plus `from_week` and the channel's `guild`; optional `approval_lead`, default `12h`, and `wiki_fallback_after`, default `48h`), and
