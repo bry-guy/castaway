@@ -72,18 +72,22 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
   same seed gets exactly the same wind. A scored game's real runs use its row's seed (`data-seed`); free play's
   real run uses `?seed=` or a fixed default. Practice gets a random seed
   each time so nobody learns the real run's wind by heart. Gusts are long and steady rather than bursty: each rises,
-  holds and falls. Mild ones (peak 0.2, ×0.6–1, +10% a stage) come one after another either way, 5–8 s long (1.5 s
-  rise and fall, 2–5 s hold), each starting no sooner than the last one starts to fade, so they never stack; big
-  ones (8–11 s: 2.5 s rise and fall, 3–6 s hold) never in the first 45 s, then at most one per 20 s window,
-  likelier and stronger each stage (capped at stage 6; practice stays at stage 2's wind). Every window draws the
-  same randoms. The wind pushes only the ball, not you, with
-  the square of its strength like drag (0.06 m/s² at 1 unit), so mild gusts barely nudge it and a big one sends
-  it. The ball is heavy: its push builds up over 0.7 s, so a big gust from calm takes about 1.9 s to move it 1 cm.
-  Holding still is safe in a calm, but a big gust rolls the ball into a hole unless you counter it with your
+  holds and falls. Mild ones (peak 0.16, ×0.6–1, +10% a stage) come one after another either way, 8–12 s long (2 s
+  rise and fall, 4–8 s hold), each starting no sooner than the last one starts to fade, so they never stack; big
+  ones (12–16 s: 3 s rise and ease-off, 6–10 s hold) never in the first 30 s, then at most one per 20 s window,
+  likelier each stage and stronger the later they come: +120% of their base peak per 30 s of run time after 30 s
+  (`BIG_GROW`; growth capped at stage 6's start, practice at stage 2's), so sooner or later one is more than you can
+  hold. Every window draws the same randoms. The wind pushes only the ball, not you, with the square of its
+  strength like drag (0.18 m/s² at 1 unit, 3× PR #21's; mild gusts push 1.9× harder than before). The ball is
+  heavy: its push builds up over 0.7 s. A big gust rolls the ball into a hole unless you counter it with your
   thumbs, or by leaning into it, which tips the board through the coupling.
   You can see it coming: a red flag on a pole on the beach hangs limp in a calm, flaps, and stretches out downwind
-  in a big gust, and white streaks drift across the screen (more, longer and faster with the wind). Both show the
-  wind 0.6 s before it pushes, so you can pre-tip the board.
+  in a big gust, and white streaks blow across the screen the way the wind blows (more, longer, thicker and faster
+  with the wind; they used to slip left every frame whatever the wind). Both flip with the wind and show it 0.6 s
+  before it pushes, so you can pre-tip the board. + wind blows right and pushes the ball right.
+- Sway: the board sways on its ropes all the time, wind or no wind: three slow sines (9.1, 4.3 and 2.3 s periods)
+  with phases from the wind seed, so everyone on a seed gets the same sway, easing in over 2 s from the release, at
+  most 2.5° of tilt. Hands dead still in a calm, it rolls the ball into a hole within a minute on half the seeds.
 - Stages: every 30 s a new stage ("Stage 2: hands down the rope", shown up in the sky, clear of the board) raises rope sensitivity (+15%) and coupling
   (+25%) per stage, and the wind gets gustier. The HUD shows time (tenths), stage and best time.
 - Start gate, in practice and the real run and after every practice respawn: the ball sits locked in the board's
@@ -119,12 +123,15 @@ long as they could. Built as an admin-only prototype, then made Season 51's week
 
 ## Tuning
 
-Constants are at the top of `hold-the-line.js`. A node self-check (not committed, `artifacts/hold-the-line-check.js`) of
-the physics block, from the release, 20 wind seeds each: with no input the run ends in 0.2 s (both ropes slack);
-thumbs and phone held dead still with the board level survive 2 minutes in a calm, and with wind lose the ball to a
-big gust (53–132 s, all within 10 s of a big one's start; a big gust never leans you more than the wobble); countering
-on 300 ms-old views survives 4 minutes of gusts on every seed, either with the thumbs (phone still) or by leaning
-(ropes still, at most 1.7° of roll). 8.5° of roll falls off the beam. The gate never ends a run and holds the clock
+Constants are at the top of `hold-the-line.js`. A node self-check (not committed,
+`artifacts/hold-the-line-play-check.js`) runs the physics block from the release on 20 seeds with simulated players:
+they see the state 300 or 150 ms late, steer the ball back with their thumbs (PD, the phone still) tilting the board
+at most 7° or 11.5°, with a smooth thumb tremor (5% or 3% of the grip's travel) that later stages' touchier ropes
+magnify. With no input the run ends in 0.2 s. 300 ms: 55–114 s, median 76 (every seed past 15 s). 150 ms: 57–114 s,
+median 77. Every run ends in a big gust: in this model the gust that outgrows the player's reach ends it, so reaction
+time barely separates players; real play will decide whether the +3/+2 stay competitive. Before this change the
+300 ms player survived 4 minutes on every seed. The older self-check (`artifacts/hold-the-line-check.js`, PR #23's
+gyro era) also found: 8.5° of roll falls off the beam. The gate never ends a run and holds the clock
 and wind. Feel, 60 Hz samples and 120 Hz frames: a 60°/s turn lags 24 ms, a 0.3° 9 Hz tremor shows 0.05° rms of its
 0.21°, and a 10° sway has no steps.
 
