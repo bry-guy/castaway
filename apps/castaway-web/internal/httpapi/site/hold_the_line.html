@@ -1,0 +1,13 @@
+{{template "header" .}}
+{{with .Hold}}<div class="game-heading"><a class="back-link" href="/games">← All games</a><p class="eyebrow">Episode {{.Episode}}</p><h1>Hold the Line</h1>
+<p class="muted">Phones only, held upright. Pull the two ropes with your thumbs to keep the ball off the holes at both ends of the board, and keep the phone level so you don't fall off the beam, for as long as you can. Everyone gets the same wind. Play as many real runs as you like while it's open: your best counts. Longest +3, second longest +2 (ties share); +1 for lasting more than 15 seconds. League points = your points.</p></div>
+{{if .Upcoming}}<p class="center">Opens {{.OpensAt.Format "Mon Jan 2, 3:04pm MST"}}.</p>
+{{else}}{{if .Runs}}<p class="scramble-result">Your best: {{.Best}} · {{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</p>{{else if not .Open}}<p class="center muted">You didn't play this one.</p>{{end}}
+{{if .Open}}<p class="center"><a class="button" href="/games/hold-the-line/{{.ID}}?play=1">{{if .Runs}}Play again{{else}}Play{{end}}</a></p>
+<p class="muted center">Results when it closes {{.CutoffAt.Format "Mon Jan 2, 3:04pm MST"}}.</p>
+{{else if .ResultsWait}}<p class="muted center">Results are being scored.</p>
+{{else}}<div class="table-wrap"><table><thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Best</th><th scope="col">Runs</th><th scope="col">Points</th></tr></thead><tbody>
+{{range .Results}}<tr><td>{{if .Place}}{{.Place}}{{else}}–{{end}}</td><td><a href="/players/{{.ID}}">{{.Name}}</a></td><td>{{.Time}}</td><td>{{.Runs}}</td><td>+{{.Points}}</td></tr>{{else}}<tr><td colspan="5" class="muted">Nobody played.</td></tr>{{end}}
+</tbody></table></div>
+<p class="center"><a href="/games/hold-the-line?practice=1">Free play: practise any time</a></p>{{end}}{{end}}{{end}}
+{{template "footer" .}}

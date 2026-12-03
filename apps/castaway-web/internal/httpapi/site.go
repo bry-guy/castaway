@@ -41,6 +41,8 @@ type sitePageData struct {
 	Tilt               *tiltView
 	TiltFreePlay       bool // a Tilt Table game has closed: free play is open
 	Stack              *stackView
+	Hold               *holdView
+	HoldFreePlay       bool // an admin, or a Hold the Line game has closed: free play is open
 	StackFreePlay      bool // a Stack 'Em Up game has closed: free play is open
 	Champion           *championView
 	GameEpisodes       []gameEpisode
@@ -57,7 +59,7 @@ func loginReturnTo(candidate string) string {
 	if candidate == "/games" || candidate == "/me" || candidate == "/games/button" || candidate == "/games/scramble" || candidate == "/games/champion" || candidate == "/games/tilt-table" || candidate == "/games/stack-em-up" || candidate == "/games/hold-the-line" || candidate == "/castawordle" || candidate == "/button" {
 		return candidate
 	}
-	for _, prefix := range []string{"/games/castawordle/", "/games/button/", "/games/scramble/", "/games/tilt-table/", "/games/stack-em-up/", "/castawordle/", "/button/", "/players/"} {
+	for _, prefix := range []string{"/games/castawordle/", "/games/button/", "/games/scramble/", "/games/tilt-table/", "/games/stack-em-up/", "/games/hold-the-line/", "/castawordle/", "/button/", "/players/"} {
 		if suffix, ok := strings.CutPrefix(candidate, prefix); ok {
 			if id, err := uuid.Parse(suffix); err == nil {
 				return prefix + id.String()
