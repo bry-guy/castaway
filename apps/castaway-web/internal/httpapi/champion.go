@@ -224,6 +224,54 @@ func (s *Server) getChampionRound(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"round": round, "picks": picks})
 }
 
+// championHeldPick is a player's Champion as of a moment: their latest pick made by then, which a challenge scores.
+type championHeldPick struct {
+	ParticipantID   string    `json:"participant_id"`
+	ParticipantName string    `json:"participant_name"`
+	ContestantID    string    `json:"contestant_id"`
+	ContestantName  string    `json:"contestant_name"`
+	PickedAt        time.Time `json:"picked_at"`
+}
+
+// getChampionPicks is an admin's lookup of who held which Champion at a moment (?at=RFC3339, default now), e.g. to
+// name a castaway's pickers. ?contestant= narrows it to one castaway by name or ID. Unlike the round, it isn't hidden
+// before the lock.
+func (s *Server) getChampionPicks(c *gin.Context) {
+	instanceID, ok := parseUUIDPath(c, "instanceID")
+	if !ok || !s.requireInstanceAdminRequest(c, instanceID) {
+		return
+	}
+	at := s.now()
+	if raw := c.Query("at"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, errorResponse{Error: "at must be an RFC3339 time"})
+			return
+		}
+		at = parsed
+	}
+	rows, err := s.pool.Query(c.Request.Context(), `SELECT p.public_id::text, p.name, c.public_id::text, c.name, held.picked_at FROM (
+		SELECT DISTINCT ON (l.participant_id) l.participant_id, l.contestant_id, l.picked_at FROM champion_pick_log l JOIN instances i ON i.id = l.instance_id
+		WHERE i.public_id = $1 AND l.picked_at <= $2 ORDER BY l.participant_id, l.picked_at DESC) held
+		JOIN participants p ON p.id = held.participant_id JOIN contestants c ON c.id = held.contestant_id
+		WHERE $3::text = '' OR lower(c.public_id::text) = lower($3::text) OR lower(c.name) = lower($3::text)
+		ORDER BY lower(c.name), lower(p.name)`, toPGUUID(instanceID), at.UTC(), strings.TrimSpace(c.Query("contestant")))
+	if err != nil {
+		writeAnnouncementError(c, err)
+		return
+	}
+	picks, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (championHeldPick, error) {
+		var p championHeldPick
+		err := r.Scan(&p.ParticipantID, &p.ParticipantName, &p.ContestantID, &p.ContestantName, &p.PickedAt)
+		return p, err
+	})
+	if err != nil {
+		writeAnnouncementError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"at": at.UTC(), "picks": picks})
+}
+
 // applyChampionChallenge records castaways winning a challenge and awards the players whose Champion (locked
 // before the challenge) won. Replaying the same key with the same winners is a no-op.
 func applyChampionChallenge(ctx context.Context, tx pgx.Tx, qtx *db.Queries, instanceID uuid.UUID, key, kind string, winners []string, at time.Time) (int, error) {

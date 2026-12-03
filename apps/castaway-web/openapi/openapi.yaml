@@ -1755,6 +1755,47 @@ paths:
               required:
                 - discord_user_id
                 - contestant
+    get:
+      operationId: getChampionPicks
+      parameters:
+        - name: instanceID
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: at
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          explode: false
+        - name: contestant
+          in: query
+          required: false
+          schema:
+            type: string
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      at:
+                        type: string
+                        format: date-time
+                      picks:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ChampionHeldPick'
+                    required:
+                      - at
+                      - picks
+                  - $ref: '#/components/schemas/ErrorResponse'
   /instances/{instanceID}/champion-round:
     put:
       operationId: putChampionRound
@@ -4567,6 +4608,26 @@ components:
           type: string
         answer:
           type: string
+    ChampionHeldPick:
+      type: object
+      required:
+        - participant_id
+        - participant_name
+        - contestant_id
+        - contestant_name
+        - picked_at
+      properties:
+        participant_id:
+          type: string
+        participant_name:
+          type: string
+        contestant_id:
+          type: string
+        contestant_name:
+          type: string
+        picked_at:
+          type: string
+          format: date-time
     ChampionRound:
       type: object
       required:
