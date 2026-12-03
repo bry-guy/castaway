@@ -27,6 +27,10 @@ const SMALL_GAIN = 2, SMALL_W = 1.5 * DEG; // extra lean per unit of roll at lev
 // and has no lag in a turn; EURO_D smooths the speed it reads.
 const EURO_MIN = 1.2, EURO_BETA = 12, EURO_D = 1;
 const WOBBLE = 0.6 * DEG;      // a gentle sway in your stance
+// The board's own sway, wind or no wind: three slow sines (periods SWAY_T s, weights SWAY_W) with phases from the
+// game's seed, so everyone on a seed gets the same sway; it eases in over 2 s from the ball's release. At most
+// SWAY of tilt: a nudge the thumbs keep correcting, never a push off the board.
+const SWAY = 2.5 * DEG, SWAY_T = [9.1, 4.3, 2.3], SWAY_W = [1, 0.7, 0.35];
 const ORIENT_GAP = 0.25;        // s: a longer gap between orientation samples isn't counted as a turn (see screenTurn)
 const LEVEL_S = 3;             // the start gate: seconds to find level, both ropes held, before the ball is released
 const FALL_ROLL = 8 * DEG;     // past this much phone roll's lean you fall off the beam
@@ -37,15 +41,16 @@ const STAGE_S = 30;
 const K0 = 0.15;
 // Wind, in units where 1 is a big gust's typical peak; + blows right. Mild gusts come one after another either way,
 // each starting no sooner than the last one starts to fade, so they never stack; big ones never before BIG_AFTER s,
-// then at most one per BIG_EVERY s window, likelier and stronger each stage.
+// then at most one per BIG_EVERY s window, likelier each stage and stronger by BIG_GROW of their base every STAGE_S s
+// of run time (the growth stops at WIND_STAGES' start, or stage 2's in practice): sooner or later one is too much.
 const WIND_SEED = 1;                    // free play's real-run seed unless ?seed=; a scored game serves its own (data-seed)
-const MILD = 0.2, MILD_RISE = 1.5, MILD_HOLD = 2, MILD_GAP = 3; // mild gusts' peak (×0.6–1); rise (and fall) s, hold MILD_HOLD–+3 s; up to MILD_GAP s more after one starts to fade, stage 1
-const BIG = 1.0, BIG_AFTER = 45, BIG_EVERY = 20, BIG_CHANCE = 0.4; // big gusts: peak (×0.85–1.15), and their chance per BIG_EVERY s window in stage 2
-const BIG_RISE = 2.5, BIG_HOLD = 3;     // seconds a big gust takes to build (and to die away), and holds (to +3 s)
+const MILD = 0.16, MILD_RISE = 2, MILD_HOLD = 4, MILD_HOLD_VAR = 4, MILD_GAP = 3; // mild gusts' peak (×0.6–1); rise (and fall) s, hold MILD_HOLD to +MILD_HOLD_VAR s (8–12 s in all); up to MILD_GAP s more after one starts to fade, stage 1
+const BIG = 1.0, BIG_AFTER = 30, BIG_EVERY = 20, BIG_CHANCE = 0.4, BIG_GROW = 0.5; // big gusts: peak (×0.85–1.15) at BIG_AFTER, and their chance per BIG_EVERY s window in stage 2
+const BIG_RISE = 3, BIG_HOLD = 6, BIG_HOLD_VAR = 4; // seconds a big gust takes to build (and to ease off), and holds (6–10 s)
 const WIND_STAGES = 6;                  // the wind stops getting worse after this stage
 // The wind's push on the ball goes with its square, like drag (m/s² at 1 unit): a mild gust nudges it, a big one
 // sends it. It builds up over BALL_LAG s: the ball is heavy, so it creeps rather than blows.
-const WIND_BALL = 0.06, BALL_LAG = 0.7;
+const WIND_BALL = 0.18, BALL_LAG = 0.7; // 2.8× PR #21's 0.06; mild gusts are 0.8× as strong, so their push is 1.8×
 const WARN = 0.6;                       // the flag and streaks show the wind this many seconds early
 const DEBUG = location.search.includes("debug") && new URLSearchParams(location.search).get("debug") !== "1"; // desktop test mode; ?debug=1 is the phone readout
 const READOUT = new URLSearchParams(location.search).has("debug");
@@ -65,20 +70,20 @@ const WIND_END = 1800; // shortcut: calm after 30 min of run time; generate lazi
 function makeWind(seed, practice) {
   const ev = [], st = (t) => Math.min(practice ? 2 : WIND_STAGES, stageOf(t)) - 1, mild = mulberry32(seed), big = mulberry32(seed ^ 0x5bd1e995);
   for (let t = 1 + 2 * mild(); t < WIND_END;) {
-    const n = st(t), hold = MILD_HOLD + 3 * mild(), dir = mild() < 0.5 ? -1 : 1, a = MILD * (0.6 + 0.4 * mild()) * (1 + 0.1 * n);
+    const n = st(t), hold = MILD_HOLD + MILD_HOLD_VAR * mild(), dir = mild() < 0.5 ? -1 : 1, a = MILD * (0.6 + 0.4 * mild()) * (1 + 0.1 * n);
     ev.push({ t0: t, rise: MILD_RISE, hold, fall: MILD_RISE, a: dir * a });
     t += MILD_RISE + hold + MILD_GAP / (1 + 0.15 * n) * mild(); // from its fade on, a new gust only crossfades in
   }
   for (let t = BIG_AFTER; t < WIND_END; t += BIG_EVERY) {
-    const n = st(t), roll = big(), at = t + big() * (BIG_EVERY - 2 * BIG_RISE - BIG_HOLD - 3), dir = big() < 0.5 ? -1 : 1, k = 0.85 + 0.3 * big(), hold = BIG_HOLD + 3 * big();
-    if (roll < Math.min(0.8, BIG_CHANCE + 0.15 * (n - 1))) ev.push({ t0: at, rise: BIG_RISE, hold, fall: BIG_RISE, a: dir * BIG * k * (1 + 0.1 * (n - 1)), big: true });
+    const n = st(t), roll = big(), at = t + big() * (BIG_EVERY - 2 * BIG_RISE - BIG_HOLD - BIG_HOLD_VAR), dir = big() < 0.5 ? -1 : 1, k = 0.85 + 0.3 * big(), hold = BIG_HOLD + BIG_HOLD_VAR * big();
+    if (roll < Math.min(0.8, BIG_CHANCE + 0.15 * (n - 1))) ev.push({ t0: at, rise: BIG_RISE, hold, fall: BIG_RISE, a: dir * BIG * k * (1 + BIG_GROW * Math.max(0, Math.min(at, (practice ? 2 : WIND_STAGES) * STAGE_S) - BIG_AFTER) / STAGE_S), big: true });
   }
   return ev.sort((a, b) => a.t0 - b.t0);
 }
 const smooth = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 function windAt(ev, t) { // the gusts overlapping t, each eased in and out
   let lo = 0, hi = ev.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (ev[m].t0 < t - 12) lo = m + 1; else hi = m; } // no gust lasts 12 s
+  while (lo < hi) { const m = (lo + hi) >> 1; if (ev[m].t0 < t - 20) lo = m + 1; else hi = m; } // no gust lasts 20 s
   let w = 0;
   for (let i = lo; i < ev.length && ev[i].t0 <= t; i++) {
     const e = ev[i], u = t - e.t0;
@@ -88,7 +93,8 @@ function windAt(ev, t) { // the gusts overlapping t, each eased in and out
 }
 function newState(seed, practice) {
   const r = mulberry32(seed + 1);
-  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: 0, leanV: 0, t: 0, w: r() * 6, wind: makeWind(seed, practice), wb: 0 };
+  return { hL: RANGE / 2, hR: RANGE / 2, x: 0, v: 0, lean: 0, leanV: 0, t: 0, w: r() * 6, wind: makeWind(seed, practice), wb: 0,
+    sway: SWAY_T.map(() => r() * 2 * Math.PI) };
 }
 // The phone's attitude from a deviceorientation sample (rad): the spec's R = Rz(α)·Rx(β)·Ry(γ), row-major, whose
 // columns are the phone's x (right), y (up the screen) and z (out of the screen) axes in the world. It's the
@@ -134,8 +140,10 @@ const ropeTarget = (p, sens) => Math.max(0, Math.min(RANGE, RANGE / 2 + sens * (
 const pullFor = (h, sens) => 0.5 + (h - RANGE / 2) / (sens * RANGE);
 // The board's end heights with the lean's drag: leaning right raises the left end and lowers the right one.
 function ends(s, k) { const c = k * s.lean; return { l: s.hL + c, r: s.hR - c }; }
+// The board's sway at run time t (rad, + right end lower).
+const swayAt = (s) => SWAY * smooth(s.t / 2) * SWAY_T.reduce((a, T, i) => a + SWAY_W[i] * Math.sin(2 * Math.PI * s.t / T + s.sway[i]), 0) / (SWAY_W[0] + SWAY_W[1] + SWAY_W[2]);
 // tilt: + is the right end lower, so the ball rolls right.
-function tilt(s, k) { const e = ends(s, k); return Math.max(-MAX_BOARD, Math.min(MAX_BOARD, Math.atan2(e.l - e.r, BOARD_L))); }
+function tilt(s, k) { const e = ends(s, k); return Math.max(-MAX_BOARD, Math.min(MAX_BOARD, Math.atan2(e.l - e.r, BOARD_L) + swayAt(s))); }
 // One step. inp: { pL, pR (pull 0..1, or null when that thumb is off), phi (the phone's roll from level, + is right
 // side down), phiV (how fast it's rolling, rad/s) }. Returns "ball", "ropes" (both let go: the board drops) or
 // "beam" when the run is over, else null. gated: the start gate, with no wind, the ball held, the clock stopped
