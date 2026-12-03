@@ -2,9 +2,30 @@ package httpapi
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
+
+// The game page is never cached and asks for its script and stylesheet by build hash, so a deploy can't run stale JS.
+func TestServeHoldBoardBustsCache(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	(&Server{}).serveHoldBoard(c, ` data-seed="1"`)
+	page := w.Body.String()
+	for _, want := range []string{"hold-the-line.js?v=" + holdBuild + `"`, "hold-the-line.css?v=" + holdBuild + `"`, `<body data-seed="1" data-build="` + holdBuild + `">`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" || len(holdBuild) != 10 || w.Code != http.StatusOK {
+		t.Errorf("Cache-Control %q, build %q, status %d", got, holdBuild, w.Code)
+	}
+}
 
 // Players rank by best time in tenths, longest first (ties share, dense): longest +3, second +2, and +1 for a best
 // over 15.0 s (exactly 15.0 doesn't count; it stacks with the place points).
