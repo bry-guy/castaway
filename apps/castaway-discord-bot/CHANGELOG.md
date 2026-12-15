@@ -7,6 +7,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+- Replies to the Pick Your Champion post after the lock now show the API's "Champion picks are closed" message without the client error prefix.
 - Logs each delivered admin-alert DM.
 
 - The access-request DM also offers the view-only approval command.
