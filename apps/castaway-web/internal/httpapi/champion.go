@@ -131,7 +131,7 @@ func (s *Server) saveChampionPick(ctx context.Context, instanceID uuid.UUID, dis
 	case round == nil || now.Before(round.OpensAt):
 		return "", progressionError(http.StatusConflict, "Champion picks aren't open yet")
 	case !now.Before(round.LocksAt):
-		return "", progressionError(http.StatusConflict, "Champion picks are locked")
+		return "", progressionError(http.StatusConflict, "Champion picks are closed")
 	}
 	active, err := s.activeContestants(ctx, instanceID)
 	if err != nil {
@@ -367,10 +367,11 @@ type championView struct {
 	Message      string
 }
 
-// addChampionGame lists Pick Your Champion on /games under the episode it opens after (else its merge episode).
+// addChampionGame lists Pick Your Champion on /games under the episode it opens after (else its merge episode),
+// until the round locks: after that it's closed for the season and only reachable by direct link.
 func (s *Server) addChampionGame(ctx context.Context, data *sitePageData, instanceID uuid.UUID) error {
 	round, err := s.loadChampionRound(ctx, instanceID)
-	if err != nil || round == nil {
+	if err != nil || round == nil || !s.now().Before(round.LocksAt) {
 		return err
 	}
 	ep := int32(round.MergeEpisode) // #nosec G115 -- small episode number
