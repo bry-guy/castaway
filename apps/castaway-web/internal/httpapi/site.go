@@ -56,7 +56,7 @@ type sitePageData struct {
 
 func loginReturnTo(candidate string) string {
 	// Old /castawordle links still return there (it redirects to /games).
-	if candidate == "/games" || candidate == "/me" || candidate == "/games/button" || candidate == "/games/scramble" || candidate == "/games/champion" || candidate == "/games/tilt-table" || candidate == "/games/stack-em-up" || candidate == "/games/hold-the-line" || candidate == "/castawordle" || candidate == "/button" {
+	if candidate == "/games" || candidate == "/me" || candidate == "/games/button" || candidate == "/games/scramble" || candidate == "/games/champion" || candidate == "/games/tilt-table" || candidate == "/games/stack-em-up" || candidate == "/games/hold-the-line" || candidate == "/games/fire-making" || candidate == "/castawordle" || candidate == "/button" {
 		return candidate
 	}
 	for _, prefix := range []string{"/games/castawordle/", "/games/button/", "/games/scramble/", "/games/tilt-table/", "/games/stack-em-up/", "/games/hold-the-line/", "/castawordle/", "/button/", "/players/"} {
