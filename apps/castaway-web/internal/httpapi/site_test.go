@@ -19,6 +19,7 @@ func TestLoginReturnTo(t *testing.T) {
 		{"/games/stack-em-up", "/games/stack-em-up"},
 		{"/games/hold-the-line", "/games/hold-the-line"},
 		{"/games/hold-the-line/123e4567-e89b-12d3-a456-426614174000", "/games/hold-the-line/123e4567-e89b-12d3-a456-426614174000"},
+		{"/games/fire-making", "/games/fire-making"},
 		{"https://evil.example", "/"},
 		{"//evil.example", "/"},
 		{"/castawordle/../../evil", "/"},
