@@ -18,6 +18,7 @@
 - install as a PWA (web app manifest, root service worker, icons) without caching signed-in pages
 - offer Stack 'Em Up on phones (scored weekly; free play after a game closes): tilt the phone to balance a tray while pulling letter blocks from a rack and stacking them, drops when the tower falls, timed run after up to three minutes of practice
 - offer Hold the Line on phones (scored weekly; free play after a game closes, always for admins): pull two ropes with your thumbs to keep a ball on a board while the phone keeps your balance, as long as you can; every game has its own wind seed, unlimited real runs while open on a server clock (heartbeats), best run counts: longest +3, second +2, +1 over 15 s
+- let instance admins try the unscored, client-only Fire Making prototype (`/games/fire-making`; a 404 for everyone else)
 - offer Tilt Table on phones (scored weekly; free play after a game closes): tilt-sensor input, grab-and-place balls, gutter rollbacks, timed run after up to three minutes of practice
 - persist instance-owned, unscored Castawordle games and own-player progress; validate 4–8-letter SCOWL size 70 US/UK words and inflections, return duplicate-aware tile feedback, enforce six guesses and cutoff, and resume across devices
 - automatically submit full guesses; show `invalid word, try again` without consuming a turn and clear transient feedback on edits; show total/bonus scores without a Draft column
