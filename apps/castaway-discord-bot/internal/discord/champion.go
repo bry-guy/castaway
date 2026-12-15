@@ -2,9 +2,11 @@ package discord
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
+	"github.com/bry-guy/srvivor/apps/castaway-discord-bot/internal/castaway"
 	"github.com/bry-guy/srvivor/apps/castaway-discord-bot/internal/messages"
 	"github.com/bwmarrin/discordgo"
 )
@@ -24,7 +26,11 @@ func (b *Bot) handleChampionReply(ctx context.Context, m *discordgo.Message) {
 	}
 	var text string
 	if name, err := b.castaway.PickChampion(ctx, m.GuildID, m.ChannelID, m.Author.ID, strings.TrimSpace(m.Content)); err != nil {
-		text = messages.Fragment("champion-not-picked", err.Error())
+		reason := err.Error()
+		if apiErr := (*castaway.APIError)(nil); errors.As(err, &apiErr) && apiErr.Message != "" {
+			reason = apiErr.Message // e.g. "Champion picks are closed", without the client's "castaway api:" prefix
+		}
+		text = messages.Fragment("champion-not-picked", reason)
 	} else {
 		text = messages.Fragment("champion-picked", map[string]any{"Name": name})
 	}
