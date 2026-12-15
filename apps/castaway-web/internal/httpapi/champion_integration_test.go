@@ -262,8 +262,12 @@ func TestChampionPage(t *testing.T) {
 	}
 	now = now.Add(25 * time.Hour)
 	page := serve("GET", "/games/champion", "", "amy", 200)
-	if !strings.Contains(page, "<td>ben</td><td>Xena Warrior</td>") || !strings.Contains(page, "Your Champion: <b>Yuri Gagarin</b>") || strings.Contains(page, `name="contestant"`) {
+	if !strings.Contains(page, "<td>ben</td><td>Xena Warrior</td>") || !strings.Contains(page, "<td>amy</td><td>Yuri Gagarin</td>") ||
+		!strings.Contains(page, "Pick Your Champion is closed for the season.") || strings.Contains(page, `name="contestant"`) {
 		t.Fatalf("locked page: %s", page)
+	}
+	if page := serve("GET", "/games", "", "amy", 200); strings.Contains(page, `href="/games/champion"`) {
+		t.Fatalf("games hub still lists Pick Your Champion after the lock: %s", page)
 	}
 	serve("POST", "/games/champion", "contestant=Xena+Warrior", "amy", 409)
 }
