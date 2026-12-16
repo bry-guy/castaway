@@ -34,12 +34,14 @@ a one-line coaching hint at the top and one progress/speed meter above the table
    pile (`1.0`) advances automatically.
 2. **Flint (`2/4`)**: the magnesium block flips onto its dark flint spine angled down into the husk, and the machete
    sits ready on the table. Drag the machete firmly down the flint within the speed band (`V_SLOW` 2.5 to `V_FAST` 7.0
-   flint-lengths/s): too slow throws nothing, too fast throws few and they spray wide. Each landed spark catches with
-   probability `SPARK_CATCH * shavings^SHAVE_EXP * quality`, with immediate speed feedback and a live speed-zone meter.
+   flint-lengths/s), aiming for the highlighted middle sweet spot: too slow throws nothing, too fast throws few and
+   sprays wide, and strokes near the center of the band throw more sparks with sharply higher catch quality
+   (`BAND_EDGE = 0.68`, `SPARK_CATCH = 0.048`, ~5× catch chance vs. band edges).
 3. **Blow (`3/4`)**: fan the phone front-to-back along the screen normal (`devicemotion` z-axis oscillation over
-   `FAN_WINDOW` s requiring `FAN_HALVES` half-swings so single jerks are ignored). Gentle steady fanning grows the
-   ember into a flame; stopping lets it die; wild over-fanning (`> AIR_WILD`) on a fragile ember (`< EMBER_FRAGILE`)
-   blows it out. Desktop/denied-motion fallback: hold `Blow` or `Space`.
+   `FAN_WINDOW` s requiring `FAN_HALVES` half-swings so single jerks are ignored). Players can also drag extra **hessian**
+   tinder bundles from the table onto the glowing ember (up to `HESSIAN_MAX = 3`) to speed up catching and burst into a
+   stronger starter flame. Stopping lets the ember die; wild over-fanning (`> AIR_WILD`) on a fragile ember
+   (`< EMBER_FRAGILE`) blows it out. Desktop/denied-motion fallback: hold `Blow` or `Space`.
 4. **Build (`4/4`)**: varied sticks across all four thicknesses (`1` twigs → `2` finger sticks → `3` wrist branches →
    `4` big logs, length 0.6–1.0) stock across the small table, keeping all four tiers represented so players can always
    ladder up or recover. Placed wood stacks upward into a teepee rising out of the iron bowl toward the rope. Each tier
