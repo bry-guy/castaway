@@ -34,8 +34,8 @@ const EMBER_FRAGILE = 0.35, OVER_KILL = 1.2; // under FRAGILE, over-fanning take
 // time WARM_S[d], and burn duration LIFE[d]. Small wood alone caps well below ROPE_H, so you must genuinely ladder
 // 1 → 2 → 3 → 4. Cold wood placed above the fire's current heat chokes and chills it: a giant log on a tiny fire
 // smothers it out, while a slightly-too-big stick diminishes it so you can fan it back up and re-ladder.
-// Small fires (< SMALL_END) respond strongly to gentle fanning and can still be blown out by wild fanning (< BLOWOUT_H);
-// once the fire is big (>= SMALL_END), fanning no longer matters.
+// Small fires (< SMALL_END) respond to gentle fanning and can still be blown out by wild fanning (< BLOWOUT_H);
+// the effect drops off quadratically so a growing fire needs no fanning and stage 3–4 logs are virtually unaffected.
 const HEAT0 = 1.4, COOL = 0.42, ROPE_H = 20, ROPE_BURN = 4.5, HEAT_OUT = 0.25; // rope burns after ROPE_BURN s at ROPE_H; under HEAT_OUT it's out
 const TINDER_P = 1.15, TINDER_CAP = 2.8, TINDER_LIFE = 24, TINDER_RELIGHT = 0.5; // the lit nest's heat, ceiling, and lifetime
 const NEED = [0, 1.0, 3.8, 8.2, 13.5];       // heat required to warm & ignite stick thickness 1..4
@@ -44,9 +44,9 @@ const POW = [0, 1.65, 2.95, 4.6, 6.8];       // burning heat rate per unit lengt
 const WARM_S = [0, 1.4, 2.5, 3.6, 4.8];      // baseline seconds to ignite once fire is comfortably above NEED[d]
 const LIFE = [0, 13, 24, 36, 52];            // burn duration (s) per unit length
 const FADE = 0.3;
-const SMALL_FULL = 2.2, SMALL_END = 9.0;     // full fanning effect <= SMALL_FULL, fades to zero by SMALL_END
-const AIR_BOOST_SMALL = 1.15, AIR_STIR = 0.85; // gentle fanning oxygen boost & flare on small/diminished fires
-const BLOWOUT_H = 4.5, BUILD_OVER_KILL = 7.5; // wild fanning (> AIR_WILD) blows out small fires below BLOWOUT_H
+const SMALL_FULL = 2.0, SMALL_END = 8.2;     // full fanning effect <= SMALL_FULL, quadratically fades to zero by stage 3 (NEED[3])
+const AIR_BOOST_SMALL = 1.15, AIR_STIR = 0.85; // gentle fanning oxygen boost & flare on tiny/diminished fires
+const BLOWOUT_H = 3.8, BUILD_OVER_KILL = 7.5; // wild fanning (> AIR_WILD) blows out tiny fires below stage 2 (NEED[2])
 const TRAY_STICKS = 5, STOCK_EVERY = 1.1, STOCK_FIRST = 0.22; // the wood table: sticks, refill gap (s), and first fill gap
 const BAG = [1, 1, 2, 2, 3, 3, 4, 4]; // sticks come in balanced shuffled bags across all 4 thicknesses
 
@@ -57,7 +57,7 @@ function mulberry32(a) {
 const air01 = (air) => Math.max(0, Math.min(1, (air - AIR_MIN) / (AIR_GOOD - AIR_MIN)));
 const need = (d) => NEED[d];
 const lifeOf = (d, l) => LIFE[d] * l;
-const smallness = (h) => Math.max(0, Math.min(1, 1 - (h - SMALL_FULL) / (SMALL_END - SMALL_FULL)));
+const smallness = (h) => { const u = Math.max(0, Math.min(1, 1 - (h - SMALL_FULL) / (SMALL_END - SMALL_FULL))); return u * u; };
 const capFactor = (h, cap) => Math.max(0, Math.min(1, (cap - h) / (cap * 0.38)));
 // phase: shave, spark, blow, build, won.
 function newFire(seed) {
@@ -178,12 +178,13 @@ function buildStep(f, air, dt) { // → "won", "blown" (over-fanned small fire o
 }
 // Fanning: feed it the acceleration along the screen normal (m/s²) and the time (s); strength(t) is the air.
 function fanTracker() {
-  let mean = null, last = null, sign = 0, peak = 0, half = [];
+  let mean = null, last = null, sign = 0, peak = 0, half = [], cur = 0;
   return {
     push(az, t) {
       const dt = last == null ? 0 : Math.min(0.1, t - last); last = t;
       mean = mean == null ? az : mean + (az - mean) * Math.min(1, dt / FAN_HP);
       const x = az - mean, sg = x > FAN_NOISE ? 1 : x < -FAN_NOISE ? -1 : 0;
+      cur = Math.abs(x);
       if (sg && sg !== sign) { if (sign) half.push({ t, a: peak }); sign = sg; peak = 0; }
       if (sg && sg === sign) peak = Math.max(peak, Math.abs(x));
       if (half.length && t - half[0].t > FAN_WINDOW) half = half.filter((h) => t - h.t <= FAN_WINDOW);
@@ -191,6 +192,11 @@ function fanTracker() {
     strength(t) {
       const h = half.filter((x) => t - x.t <= FAN_WINDOW);
       return h.length < FAN_HALVES ? 0 : h.reduce((s, x) => s + x.a, 0) / h.length;
+    },
+    inst(t) { // instantaneous fan motion (m/s²) for subtle speed-matched hand-fan puffs
+      if (last == null) return 0;
+      const age = Math.max(0, t - last);
+      return age > 0.25 ? 0 : cur * Math.exp(-age / 0.06);
     },
   };
 }
@@ -204,14 +210,14 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (u) => { u = clamp(u, 0, 1); const c = 1.7; return 1 + (c + 1) * (u - 1) ** 3 + c * (u - 1) ** 2; }; // easeOutBack: the pop-in
 const INK = "#1c150e", ROPE = "#d9c08a";
 
-// ---- Web Audio sound effects (phone-speaker-tuned foley, compressor headroom, iOS playback session) ----
+// ---- Web Audio sound effects (subtle phone-speaker foley, no constant noise bed, iOS playback session) ----
 const sfx = (() => {
   let ac = null, master = null, whiteBuf = null, pinkBuf = null;
-  let blowGain = null, blowFilter = null, fireGain = null, fireFilter = null;
-  let muted = false, lastScrape = 0, lastSpark = 0, lastCrackle = 0;
-  const MASTER_VOL = 0.9;
+  let blowGain = null, blowFilter = null;
+  let muted = false, lastScrape = 0, lastSpark = 0, nextCrackle = 0;
+  const MASTER_VOL = 0.62;
   function init() {
-    // Use "playback" audio session on iOS Safari 17+ so game SFX plays at full volume even if the ringer switch is muted.
+    // Use "playback" audio session on iOS Safari 17+ so game SFX plays even if the ringer switch is muted.
     if (navigator.audioSession) { try { navigator.audioSession.type = "playback"; } catch {} }
     if (ac) { if (ac.state !== "running") ac.resume().catch(() => {}); return; }
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -219,7 +225,7 @@ const sfx = (() => {
     try {
       ac = new Ctx();
       const comp = ac.createDynamicsCompressor();
-      comp.threshold.value = -10; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.12;
+      comp.threshold.value = -14; comp.knee.value = 14; comp.ratio.value = 3; comp.attack.value = 0.005; comp.release.value = 0.14;
       master = ac.createGain(); master.gain.value = muted ? 0 : MASTER_VOL;
       master.connect(comp); comp.connect(ac.destination);
       // Silent 1-sample prime inside the user gesture to unlock iOS WebKit audio reliably.
@@ -237,36 +243,33 @@ const sfx = (() => {
         const p = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
         pd[i] = p; if (Math.abs(p) > pk) pk = Math.abs(p);
       }
-      for (let i = 0; i < len; i++) pd[i] /= pk; // full-scale pink noise for rich phone-audible wind & fire beds
+      for (let i = 0; i < len; i++) pd[i] /= pk;
+      // Hand-fan channel: silent when still; gently pulses with instantaneous phone fan motion.
       const bSrc = ac.createBufferSource(); bSrc.buffer = pinkBuf; bSrc.loop = true;
-      blowFilter = ac.createBiquadFilter(); blowFilter.type = "bandpass"; blowFilter.frequency.value = 650; blowFilter.Q.value = 0.85;
+      blowFilter = ac.createBiquadFilter(); blowFilter.type = "bandpass"; blowFilter.frequency.value = 420; blowFilter.Q.value = 0.75;
       blowGain = ac.createGain(); blowGain.gain.value = 0;
       bSrc.connect(blowFilter); blowFilter.connect(blowGain); blowGain.connect(master); bSrc.start();
-      const fSrc = ac.createBufferSource(); fSrc.buffer = pinkBuf; fSrc.loop = true;
-      fireFilter = ac.createBiquadFilter(); fireFilter.type = "bandpass"; fireFilter.frequency.value = 340; fireFilter.Q.value = 0.7;
-      fireGain = ac.createGain(); fireGain.gain.value = 0;
-      fSrc.connect(fireFilter); fireFilter.connect(fireGain); fireGain.connect(master); fSrc.start();
       if (ac.state !== "running") ac.resume().catch(() => {});
     } catch { ac = null; }
   }
-  function noise(dur, type, f0, f1, q, vol, pink = false) {
+  function noise(dur, type, f0, f1, q, vol, pink = false, delay = 0, atk = 0.012) {
     if (!ac || muted) return;
     if (ac.state !== "running") ac.resume().catch(() => {});
-    const now = ac.currentTime, src = ac.createBufferSource(), flt = ac.createBiquadFilter(), g = ac.createGain();
+    const now = ac.currentTime + delay, src = ac.createBufferSource(), flt = ac.createBiquadFilter(), g = ac.createGain();
     src.buffer = pink ? pinkBuf : whiteBuf; flt.type = type; flt.Q.value = q;
     flt.frequency.setValueAtTime(f0, now);
     if (f1 !== f0) flt.frequency.exponentialRampToValueAtTime(Math.max(50, f1), now + dur);
-    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + Math.min(0.012, dur * 0.25));
+    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + Math.min(atk, dur * 0.25));
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     src.connect(flt); flt.connect(g); g.connect(master); src.start(now, Math.random() * 1.2, dur + 0.02);
   }
-  function tone(dur, type, f0, f1, vol, delay = 0) {
+  function tone(dur, type, f0, f1, vol, delay = 0, atk = 0.006) {
     if (!ac || muted) return;
     if (ac.state !== "running") ac.resume().catch(() => {});
     const now = ac.currentTime + delay, osc = ac.createOscillator(), g = ac.createGain();
     osc.type = type; osc.frequency.setValueAtTime(f0, now);
     if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(50, f1), now + dur);
-    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + 0.008);
+    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + Math.min(atk, dur * 0.25));
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(g); g.connect(master); osc.start(now); osc.stop(now + dur + 0.02);
   }
@@ -277,47 +280,103 @@ const sfx = (() => {
       if (master && ac) master.gain.setTargetAtTime(muted ? 0 : MASTER_VOL, ac.currentTime, 0.02);
       return muted;
     },
-    snap() { tone(0.065, "triangle", 420, 140, 0.52); noise(0.045, "bandpass", 1150, 680, 1.4, 0.42); },
-    flip() { tone(0.06, "triangle", 340, 580, 0.42); noise(0.03, "bandpass", 1500, 950, 1.5, 0.25); },
-    scrape() {
-      const t = performance.now(); if (t - lastScrape < 65) return; lastScrape = t;
-      noise(0.055, "bandpass", 2200 + Math.random() * 700, 1500, 1.3, 0.54);
-      tone(0.04, "sawtooth", 860 + Math.random() * 180, 620, 0.11);
+    snap() { tone(0.055, "triangle", 410, 145, 0.24, 0, 0.002); noise(0.038, "bandpass", 1100, 650, 1.4, 0.20); },
+    flip() { tone(0.05, "triangle", 340, 560, 0.20, 0, 0.003); noise(0.025, "bandpass", 1450, 950, 1.5, 0.12); },
+    scrape() { // crisp light metallic "tink tink tink" chipping magnesium
+      const t = performance.now(); if (t - lastScrape < 105) return; lastScrape = t;
+      const f = 2850 + Math.random() * 550;
+      tone(0.042, "sine", f, f * 0.985, 0.22, 0, 0.0015);
+      tone(0.026, "triangle", f * 2.16, f * 2.1, 0.09, 0, 0.001);
+      noise(0.012, "highpass", 4200, 3200, 1.0, 0.09, false, 0, 0.002);
     },
-    spark(verdict) {
-      const t = performance.now(); if (t - lastSpark < 55) return; lastSpark = t;
-      if (verdict === "slow") { noise(0.05, "bandpass", 920, 620, 1.5, 0.36); return; }
-      if (verdict === "fast") { noise(0.045, "highpass", 3400, 2600, 1.0, 0.42); return; }
-      noise(0.065, "bandpass", 3200 + Math.random() * 1000, 1900, 1.2, 0.65);
-      tone(0.04, "triangle", 2600 + Math.random() * 1100, 1700, 0.24);
+    spark(verdict) { // sweeping steel-on-flint "shhhiink"
+      const t = performance.now(); if (t - lastSpark < 110) return; lastSpark = t;
+      if (verdict === "slow") { noise(0.13, "bandpass", 1100, 740, 1.5, 0.14, false, 0, 0.018); return; }
+      if (verdict === "fast") {
+        noise(0.085, "highpass", 3900, 2900, 1.1, 0.18, false, 0, 0.008);
+        tone(0.045, "sine", 4500, 3850, 0.06, 0.018, 0.002);
+        return;
+      }
+      noise(0.17, "bandpass", 2300 + Math.random() * 350, 5200, 1.4, 0.26, false, 0, 0.018);
+      noise(0.13, "highpass", 4200, 5800, 0.9, 0.12, false, 0.01, 0.015);
+      tone(0.11, "sine", 3700 + Math.random() * 350, 4150, 0.14, 0.048, 0.004);
+      tone(0.085, "triangle", 6200 + Math.random() * 380, 5850, 0.075, 0.052, 0.003);
     },
     catch() {
-      noise(0.24, "bandpass", 600, 2200, 1.1, 0.72, true);
-      noise(0.16, "highpass", 2800, 2200, 1.0, 0.38);
-      tone(0.14, "triangle", 240, 520, 0.35);
+      noise(0.20, "bandpass", 620, 2000, 1.2, 0.28, true);
+      noise(0.12, "highpass", 2800, 2200, 1.0, 0.14);
+      tone(0.12, "triangle", 250, 490, 0.17);
     },
-    flame() { noise(0.38, "bandpass", 280, 950, 0.85, 0.82, true); tone(0.22, "triangle", 190, 360, 0.36); },
-    ignite() { noise(0.065, "bandpass", 2000, 1100, 1.1, 0.56); noise(0.14, "bandpass", 440, 820, 0.9, 0.46, true); },
-    hiss() { noise(0.24, "bandpass", 1450, 520, 1.0, 0.58, true); tone(0.10, "triangle", 230, 105, 0.46); },
-    crackle() {
-      const t = performance.now(); if (t - lastCrackle < 130) return; lastCrackle = t;
-      noise(0.022, "bandpass", 1800 + Math.random() * 2200, 1200, 1.3, 0.32 + Math.random() * 0.16);
+    flame() { noise(0.32, "bandpass", 280, 880, 0.9, 0.34, true); tone(0.18, "triangle", 190, 340, 0.17); },
+    ignite() { noise(0.045, "bandpass", 2100, 1200, 1.2, 0.20); noise(0.11, "bandpass", 440, 780, 0.95, 0.17, true); },
+    hiss() { noise(0.20, "bandpass", 1450, 540, 1.1, 0.25, true); tone(0.09, "triangle", 220, 110, 0.18); },
+    crackle(lvl = 0) { // subtle distant crinkling fire pops (no constant background noise)
+      const t = performance.now(); if (t < nextCrackle) return;
+      nextCrackle = t + (lvl > 0 ? 55 + Math.random() * 95 : 140 + Math.random() * 260);
+      const dur = 0.006 + Math.random() * 0.011;
+      const f0 = lvl > 0 ? 1600 + Math.random() * 2400 : 1250 + Math.random() * 1550;
+      const vol = (lvl > 0 ? 0.055 + lvl * 0.105 : 0.045) + Math.random() * 0.03;
+      noise(dur, "bandpass", f0, f0 * 0.65, 2.3, vol, false, 0, 0.0015);
+      if (lvl > 0.25 && Math.random() < 0.25) tone(0.009, "triangle", 1100 + Math.random() * 900, 520, 0.045 * lvl, 0, 0.001);
     },
-    out() { noise(0.36, "bandpass", 950, 220, 0.9, 0.7, true); tone(0.24, "triangle", 280, 120, 0.34); },
-    win() {
-      noise(0.07, "bandpass", 1800, 800, 1.4, 0.75);
-      tone(0.08, "triangle", 180, 75, 0.5);
-      [523.25, 659.25, 783.99, 1046.5].forEach((fr, i) => tone(0.34, "triangle", fr, fr, 0.42, 0.05 + i * 0.10));
+    out() { noise(0.30, "bandpass", 900, 220, 0.95, 0.28, true); tone(0.20, "triangle", 270, 125, 0.16); },
+    win() { // rope snap + Survivor-style tribal drum & vocal chant sting: "bung bung bung ahh-ha-ahhh ka duh"
+      if (!ac || muted) return;
+      if (ac.state !== "running") ac.resume().catch(() => {});
+      noise(0.045, "bandpass", 1700, 850, 1.3, 0.26);
+      tone(0.05, "triangle", 190, 85, 0.20, 0, 0.002);
+      const drum = (d, f0, f1, dur, vol) => {
+        tone(dur, "sine", f0, f1, vol, d, 0.002);
+        tone(dur * 0.65, "triangle", f0 * 1.65, f1 * 1.35, vol * 0.42, d, 0.002);
+        noise(0.028, "bandpass", 640, 260, 1.2, vol * 0.45, true, d, 0.002);
+      };
+      drum(0.08, 155, 68, 0.24, 0.46); // bung
+      drum(0.27, 148, 64, 0.22, 0.44); // bung
+      drum(0.44, 174, 74, 0.28, 0.50); // bung
+      const now = ac.currentTime, c0 = now + 0.56, cDur = 0.92;
+      const vMix = ac.createGain(), vEnv = ac.createGain();
+      vMix.gain.value = 0.54;
+      vEnv.gain.setValueAtTime(0.001, c0);
+      vEnv.gain.linearRampToValueAtTime(0.38, c0 + 0.06); // ahh-
+      vEnv.gain.linearRampToValueAtTime(0.08, c0 + 0.24); // -h-
+      vEnv.gain.linearRampToValueAtTime(0.44, c0 + 0.32); // -ha-
+      vEnv.gain.linearRampToValueAtTime(0.10, c0 + 0.49); // -h-
+      vEnv.gain.linearRampToValueAtTime(0.40, c0 + 0.57); // -ahhh
+      vEnv.gain.setValueAtTime(0.36, c0 + 0.74);
+      vEnv.gain.exponentialRampToValueAtTime(0.001, c0 + cDur);
+      for (const [freq, q, g] of [[730, 4.5, 1.0], [1120, 5.5, 0.72], [2480, 6.5, 0.28]]) {
+        const flt = ac.createBiquadFilter(), fg = ac.createGain();
+        flt.type = "bandpass"; flt.frequency.value = freq; flt.Q.value = q; fg.gain.value = g;
+        vMix.connect(flt); flt.connect(fg); fg.connect(vEnv);
+      }
+      vEnv.connect(master);
+      const lfo = ac.createOscillator(), lfoG = ac.createGain();
+      lfo.frequency.value = 5.4; lfoG.gain.value = 4.5;
+      lfo.connect(lfoG); lfo.start(c0); lfo.stop(c0 + cDur + 0.02);
+      for (const [fBase, fLift] of [[293.66, 329.63], [440, 493.88]]) {
+        const osc = ac.createOscillator();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(fBase, c0);
+        osc.frequency.linearRampToValueAtTime(fLift, c0 + 0.30);
+        osc.frequency.linearRampToValueAtTime(fBase * 1.03, c0 + 0.56);
+        osc.frequency.linearRampToValueAtTime(fBase, c0 + cDur);
+        lfoG.connect(osc.frequency);
+        osc.connect(vMix); osc.start(c0); osc.stop(c0 + cDur + 0.02);
+      }
+      noise(0.055, "bandpass", 1350, 1100, 1.8, 0.07, true, 0.79);
+      noise(0.055, "bandpass", 1350, 1100, 1.8, 0.06, true, 1.04);
+      noise(0.055, "bandpass", 2400, 1350, 1.6, 0.34, false, 1.50, 0.002); // ka
+      tone(0.032, "triangle", 980, 430, 0.24, 1.50, 0.0015);
+      drum(1.64, 168, 56, 0.46, 0.56); // duh!
     },
-    ambient(blowLevel, wild, fireLevel) { // called once per animation frame (never 120 Hz) for smooth WebKit ramps
-      if (!ac || !blowGain || !fireGain) return;
+    fan(instSpeed, scale) { // subtle hand-fan puffs ("pfft / pffffffft / pft pft pft"); slower motion = quieter
+      if (!ac || !blowGain) return;
       const now = ac.currentTime;
-      const bv = muted ? 0 : clamp(blowLevel, 0, 1), fv = muted ? 0 : clamp(fireLevel, 0, 1);
-      blowGain.gain.setTargetAtTime(bv * (wild ? 0.72 : 0.56), now, 0.07);
-      blowFilter.frequency.setTargetAtTime(wild ? 1550 : 480 + bv * 680, now, 0.07);
-      blowFilter.Q.setTargetAtTime(wild ? 1.5 : 0.85, now, 0.07);
-      fireGain.gain.setTargetAtTime(fv * 0.38, now, 0.12);
-      fireFilter.frequency.setTargetAtTime(280 + fv * 380, now, 0.12);
+      const u = muted || scale <= 0 ? 0 : clamp((instSpeed - 0.9) / 21, 0, 1);
+      const gain = u > 0 ? Math.pow(u, 0.9) * 0.34 * clamp(scale, 0, 1) : 0;
+      blowGain.gain.setTargetAtTime(gain, now, u > 0 ? 0.028 : 0.038);
+      blowFilter.frequency.setTargetAtTime(320 + u * 640, now, 0.035);
+      blowFilter.Q.setTargetAtTime(0.75 + u * 0.25, now, 0.04);
     },
   };
 })();
@@ -448,7 +507,7 @@ function enter(p, why) {
 let stockSticks = false;
 function slotFor() { for (let i = 0; i < TRAY_STICKS; i++) if (!items.some((it) => it.kind === "stick" && it.gone == null && !it.onFire && it.slot === i)) return i; return 0; }
 function win() {
-  phase = "done"; burst = performance.now() / 1000; sfx.ambient(0, false, 0.25); sfx.win(); navigator.vibrate?.([30, 50, 30, 50, 60]);
+  phase = "done"; burst = performance.now() / 1000; sfx.fan(0, 0); sfx.win(); navigator.vibrate?.([30, 50, 30, 50, 60]);
   hud(); show("tip", false); show("blow", false); show("next", false);
   const ms = Math.round(f.t * 1000), prev = best(), isBest = !prev || ms < prev;
   if (isBest) localStorage.setItem(BEST_KEY, ms);
@@ -459,7 +518,7 @@ function win() {
 }
 
 // ---- input: drag a tool or stick; the machete scrapes magnesium in 1/4 and strikes flint in 2/4 ----
-let held = null, stroke = null, sparkAcc = 0, lastSpeed = null;
+let held = null, stroke = null, sparkAcc = 0, shaveAcc = 0, lastSpeed = null;
 canvas.addEventListener("pointerdown", (e) => {
   sfx.unlock();
   if (phase !== "play" || held) return;
@@ -475,7 +534,7 @@ canvas.addEventListener("pointermove", (e) => {
 });
 function letGo(e) {
   if (!held || e.pointerId !== held.id) return;
-  const it = held.it; held = null; it.held = false; it.ang = 0; endStroke();
+  const it = held.it; held = null; it.held = false; it.ang = 0; shaveAcc = 0; endStroke();
   if (it.kind === "block" && f.phase === "shave" && Math.hypot(it.x - L.block.x, it.y - L.block.y) < 105 * U) {
     it.placed = true; sfx.snap(); navigator.vibrate?.(10);
   } else if (it.kind === "stick" && f.phase === "build" && Math.abs(it.x - L.nest.x) < L.pit.rx * 1.1 && it.y < L.meterY && it.y > L.ropeY) {
@@ -483,7 +542,7 @@ function letGo(e) {
     addStick(f, it.st); it.onFire = placeOnTeepee(it.st);
     if (tooBig) {
       sfx.hiss(); navigator.vibrate?.([15, 25, 15]);
-      say((nd - f.heat) / nd > 0.6 ? "Way too big! Smothering!" : "Too thick! Fan & add thinner wood", (nd - f.heat) / nd > 0.6 ? "#ff9b7a" : "#ffd27a");
+      say((nd - f.heat) / nd > 0.6 ? "Way too big! Smothering!" : f.heat < SMALL_END ? "Too thick! Fan & add thinner wood" : "Too thick! Add thinner wood first", (nd - f.heat) / nd > 0.6 ? "#ff9b7a" : "#ffd27a");
     } else {
       sfx.snap(); navigator.vibrate?.(10);
     }
@@ -507,11 +566,12 @@ function scrape(it, mx, my, dt) { // the machete blade along the propped magnesi
   if (!b || f.phase !== "shave") return;
   const c = Math.cos(L.block.ang), s = Math.sin(L.block.ang), dx = it.x - L.block.x, dy = it.y - L.block.y;
   const along = dx * c + dy * s, off = Math.abs(-dx * s + dy * c);
-  if (off > 30 * U || Math.abs(along) > L.block.w / 2 + 12 * U) { it.ang = 0; return; }
+  if (off > 30 * U || Math.abs(along) > L.block.w / 2 + 12 * U) { it.ang = 0; shaveAcc = 0; return; }
   it.ang = L.block.ang - 0.18;
   const dAlong = Math.abs(mx * c + my * s), before = f.shavings, add = shave(f, dAlong / L.block.w, dt);
   if (add > 0) {
-    sfx.scrape();
+    shaveAcc += dAlong / L.block.w;
+    if (shaveAcc >= 0.14) { shaveAcc = 0; sfx.scrape(); }
     for (let i = 0; i < Math.ceil(add * 400); i++) {
       particles.push({ k: "flake", x: it.x + (Math.random() - 0.5) * 14 * U, y: it.y + 8 * U, vx: (Math.random() - 0.5) * 35, vy: 28 + 55 * Math.random(), t: 0 });
     }
@@ -531,10 +591,12 @@ function rub(it, mx, my, dt) {
   it.ang = R.ang - Math.PI * 0.42; // angle blade across the flint edge
   if (d < -0.02) { endStroke(); return; } // lifting back up for the next stroke
   if (d <= 0) return;
-  stroke ??= { len: 0, vsum: 0 };
+  stroke ??= { len: 0, vsum: 0, sfx: null };
   stroke.len += d; stroke.vsum += held.v * d;
   const sk = strike(held.v);
-  if (d > 0.01) sfx.spark(sk.verdict);
+  if (stroke.len >= 0.08 && (stroke.sfx == null || (stroke.sfx === "slow" && sk.verdict === "good"))) {
+    stroke.sfx = sk.verdict; sfx.spark(sk.verdict);
+  }
   sparkAcc += sk.perLen * d;
   for (; sparkAcc >= 1; sparkAcc--) throwSpark(it.x, it.y, ux, uy, Math.random() < sk.land, sk.q, held.v);
 }
@@ -582,12 +644,16 @@ function step(dt) {
     const ev = blowStep(f, airNow, dt);
     if (ev === "flame") enter("build");
     else if (ev) enter("shave", ev);
+    if (Math.random() < 0.012) sfx.crackle(0);
   } else if (f.phase === "build") {
     const lit = f.sticks.filter((s) => s.lit).length, ev = buildStep(f, airNow, dt);
     if (f.sticks.filter((s) => s.lit).length > lit) { sfx.ignite(); navigator.vibrate?.(8); }
-    if (Math.random() < Math.min(0.075, (f.heat + 0.5) / 220)) sfx.crackle();
+    const lvl = Math.min(1, f.heat / ROPE_H);
+    if (Math.random() < 0.015 + lvl * 0.045) sfx.crackle(lvl);
     if (ev === "won") win();
     else if (ev === "dead" || ev === "blown") enter("shave", ev === "blown" ? "blown" : "died");
+  } else if (Math.random() < 0.010) {
+    sfx.crackle(0);
   }
   if (stockSticks && f.phase === "build") { const st = stock(f, dt); if (st) addItem("stick", slotFor(), 0, st); }
   for (const it of items) if (it.onFire && !f.sticks.includes(it.st)) it.gone ??= performance.now() / 1000;
@@ -869,7 +935,7 @@ function drawFire(t) {
     const h = Math.min(1.25, f.heat / ROPE_H) * reach + (f.phase === "won" ? 30 * U * Math.max(0, 1 - (t - burst) / 1.5) : 0);
     const fanTilt = f.overFan ? Math.sin(t * 48) * 10 * U : 0;
     flame(n.x + fanTilt, n.y - 2 * U - stackLift * 0.25, h, (36 + 72 * Math.min(1, f.heat / 12)) * U, t);
-    const fanEmber = f.heat < SMALL_END ? air01(airNow) * 0.28 : 0;
+    const fanEmber = smallness(f.heat) * air01(airNow) * 0.28;
     if (Math.random() < Math.min(0.7, f.heat / 22 + fanEmber)) particles.push({ k: "ember", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - h * 0.55, vx: (Math.random() - 0.5) * (f.overFan ? 90 : 32), vy: -62 - 62 * Math.random(), t: 0 });
     if (f.smother && Math.random() < 0.48) particles.push({ k: "smoke", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - 12 * U - stackLift * 0.4, vx: (Math.random() - 0.5) * 12, vy: -30 - 20 * Math.random(), t: 0, thick: true });
   }
@@ -1046,15 +1112,15 @@ function frame(now) {
   if (phase === "play") {
     hud();
     const t = phaseTip(); if (t !== tip) $("tip").textContent = tip = t;
-    const showBlow = !motionSeen && (f.phase === "blow" || (f.phase === "build" && f.heat < SMALL_END));
+    const showBlow = !motionSeen && (f.phase === "blow" || (f.phase === "build" && smallness(f.heat) > 0.12));
     show("blow", showBlow);
     $("blow").classList.toggle("corner", f.phase === "build");
-    const blowLvl = f.phase === "blow" ? air01(airNow) : f.phase === "build" ? air01(airNow) * smallness(f.heat) * 0.8 : 0;
-    const wild = (f.phase === "blow" && airNow > AIR_WILD && f.glow < EMBER_FRAGILE) || (f.phase === "build" && f.overFan);
-    const fireLvl = f.phase === "build" ? Math.min(1, f.heat / ROPE_H) : f.phase === "blow" ? f.glow * 0.18 : 0;
-    sfx.ambient(blowLvl, wild, fireLvl);
+    const tSec = performance.now() / 1000;
+    const fanScale = f.phase === "blow" ? 1 : f.phase === "build" ? smallness(f.heat) * 0.85 : 0;
+    const fanSpd = fakeAir != null ? fakeAir : keyBlow ? AIR_KEY * Math.pow(Math.abs(Math.sin(tSec * Math.PI * 1.45)), 1.35) : fan.inst(tSec);
+    sfx.fan(fanSpd, fanScale);
   } else if (phase === "intro") {
-    sfx.ambient(0, false, 0);
+    sfx.fan(0, 0);
   }
   draw();
   requestAnimationFrame(frame);
