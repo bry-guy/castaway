@@ -17,8 +17,9 @@ it Season 51's week 12 scored game. Client-only, unscored, no database migration
   flow, set at Survivor Tribal Council at night (thatched tiki pavilion, carved pillars, curved benches, central fire
   pit, flickering torches, raised cast-iron fire bowl with bamboo uprights, rope, and spring-up tribe flag).
 - Compact wooden supply table at the bottom (~18.5% height) with strictly phased items (no `TOOLS`/`WOOD` split).
-- Minimal synthesized Web Audio sound effects (gentle foley for scraping, flint sparks, blowing, crackle, ignition,
-  fire out, and win chime) with an `SFX` / `Muted` HUD toggle.
+- Phone-speaker-tuned synthesized Web Audio sound effects (iOS `"playback"` audio session + post-permission resume,
+  compressor headroom, pink-noise blowing/fire beds, metallic scrape & flint strike, wood clack, smothering hiss,
+  crackle, ignition, fire out, and rope-snap win chord) with an `SFX` / `Muted` HUD toggle.
 - Best time kept in `localStorage` (`fire-making-best`).
 
 ## Gameplay
@@ -37,26 +38,38 @@ a one-line coaching hint at the top and one progress/speed meter above the table
    `FAN_WINDOW` s requiring `FAN_HALVES` half-swings so single jerks are ignored). Gentle steady fanning grows the
    ember into a flame; stopping lets it die; wild over-fanning (`> AIR_WILD`) on a fragile ember (`< EMBER_FRAGILE`)
    blows it out. Desktop/denied-motion fallback: hold `Blow` or `Space`.
-4. **Build (`4/4`)**: varied sticks (thickness 1–4, length 0.55–1) stock across the small table from shuffled bags (first
-   deal starts with twigs so a fresh flame isn't starved). Placed wood stacks upward into a teepee rising out of the
-   iron bowl toward the rope. Thin sticks catch fast and burn out fast; thick logs need a strong fire (`heat >= IGN * d`)
-   or they soak up heat (`ABSORB * d^2 * l`) and smother it. Fanning boosts heat by up to `AIR_BOOST` (30%).
-5. **Win & setbacks**: holding `heat >= ROPE_H` (`16`) for `ROPE_BURN` (`3.5 s`) chars and snaps the horizontal rope,
-   releasing the tribe flag upward and stopping the clock. If the ember or flame dies, you start all over at `1/4
-   Shavings` with a fresh husk (clock keeps running). A `Restart` button in the HUD resets at any time.
+4. **Build (`4/4`)**: varied sticks across all four thicknesses (`1` twigs → `2` finger sticks → `3` wrist branches →
+   `4` big logs, length 0.6–1.0) stock across the small table, keeping all four tiers represented so players can always
+   ladder up or recover. Placed wood stacks upward into a teepee rising out of the iron bowl toward the rope. Each tier
+   has its own ignition threshold (`NEED`: `1.0 / 3.8 / 8.2 / 13.5`) and flame-height ceiling (`CAP_H`: `5.6 / 10.8 /
+   16.4 / 26.0`), so smaller wood alone caps well below `ROPE_H` (`20`) and players must genuinely ladder all the way
+   up to big logs (`d=4`). Adding wood too thick for the current fire chokes and chills it: a giant log on a tiny fire
+   smothers it out, while a slightly-too-big stick diminishes the fire into a struggling smaller flame without
+   necessarily killing it. Small/diminished fires (`< SMALL_END`, `9.0`) remain strongly fannable — and still vulnerable
+   to wild over-fanning (`< BLOWOUT_H`, `4.5`) — so a player can fan a diminished fire back to life and re-ladder, while
+   fanning has no effect once the fire is big (`>= 9.0`).
+5. **Win & setbacks**: holding `heat >= ROPE_H` (`20`) for `ROPE_BURN` (`4.5 s`) chars and snaps the horizontal rope,
+   releasing the tribe flag upward and stopping the clock. If the ember or flame dies (smothered, starved, or blown out),
+   you start all over at `1/4 Shavings` with a fresh husk (clock keeps running). A `Restart` button in the HUD resets at
+   any time.
 
 ## Verification
 
 - Model self-check (`artifacts/fire-making-check.js`, not committed):
-  - Shavings vs ignition (mid-band 0.8-len stroke): `S=0.2` → 3.4%/stroke (~30 strokes), `S=0.5` → 12.7% (~7.9),
+  - Shavings vs ignition (mid-band 0.8-len stroke): `S=0.2` → 3.4%/stroke (~29.8 strokes), `S=0.5` → 12.7% (~7.9),
     `S=0.8` → 24.1% (~4.1), `S=1.0` → 32.1% (~3.1).
   - Speed band: `v=2.4` slow (0 sparks), `v=4.2` good (16/len, 85% land), `v=10` fast (7.84/len, 29% land).
   - Fanning: single jerk `0.00 m/s²`, steady gentle (`6 m/s² @ 1.8 Hz`) → `5.63 m/s²` (`flame` in 8.8 s), no air →
     `died` in 4.8 s, wild (`30 m/s² @ 2.5 Hz`) → `28.6 m/s²` (`blown` in 0.47 s).
-  - Smothering: 2 thick logs (`d=4`) on a fresh flame (`heat=1.2`) flag smothering and kill the fire in 0.38 s.
-  - Full-run simulations (20 seeds): good player with fanning 20/20 won, median **37.7 s** (36.8–45.2 s, 0.00 outs);
-    good player without build fanning 19/20 won, median **41.3 s**; first-try player 20/20 won, median **99.8 s**
-    (66.1–246.1 s, 1.00 avg outs).
+  - Laddering & smothering: 1 giant log (`d=4`) on a fresh flame (`heat=1.4`) smothers it out in 0.47 s; a slightly too
+    big branch (`d=3`) on a twig fire diminishes it without killing it, and fanning + re-laddering recovers and ignites
+    it; spamming `d=1..3` without `d=4` caps at `16.0 < ROPE_H (20)`.
+  - Build fanning: wild fanning (`32 m/s²`) blows out a small fire in 0.65 s; on a big fire (`heat=12`), `air=0`, `7`,
+    and `32` produce identical heat (`12.461`).
+  - Full-run simulations (20 seeds): good player with small-fire fanning 20/20 won, median **62.9 s** (61.4–71.3 s, 0.00
+    outs); good player without build fanning 20/20 won, median **65.5 s**; first-try player 15/20 won, median **144.4 s**
+    (103.6–280.3 s, 1.50 avg outs).
 - Mobile-portrait (`390×844`) Playwright screenshots captured and visually checked under
-  `artifacts/fire-making-{1-intro,2-shave,3-spark,4-blow,5-build,6-win}.png`.
-- Untested on physical hardware: real-phone `devicemotion` z-axis fanning feel and threshold tuning on iOS/Android.
+  `artifacts/fire-making-{1-intro,2-shave,3-spark,4-blow,5-build,6-win}.png` with zero console/page errors.
+- Untested on physical hardware: real-phone `devicemotion` z-axis fanning feel, threshold tuning, and phone speaker SFX
+  loudness on iOS/Android.
