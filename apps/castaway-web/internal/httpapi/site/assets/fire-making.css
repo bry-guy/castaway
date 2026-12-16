@@ -1,9 +1,12 @@
 /* On top of tilt-table.css and stack-em-up.css (portrait, "turn upright" in landscape): the same card, HUD and stamps. */
-.hud { align-items: center; gap: .5rem; }
-.hud button.quiet { pointer-events: auto; padding: .2rem .55rem; font-size: .72rem; box-shadow: 2px 2px 0 #2b2418; }
-.tip { position: fixed; z-index: 2; left: 50%; top: calc(max(.4rem, env(safe-area-inset-top)) + 2.35rem); transform: translateX(-50%); max-width: 92vw; padding: .25rem .75rem; background: rgba(236, 230, 214, .92); border: 2px solid #2b2418; box-shadow: 3px 3px 0 #2b2418; font-size: .85rem; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.pop.long { font-size: 1.3rem; white-space: normal; width: 90vw; text-align: center; }
-#next { position: fixed; z-index: 2; left: 75%; top: 82%; transform: translate(-50%, -50%); margin: 0; padding: .6rem 1.1rem; font-size: .9rem; white-space: nowrap; }
+.hud { align-items: center; gap: .35rem; font-size: .84rem; white-space: nowrap; }
+.hud-btns { display: inline-flex; gap: .3rem; align-items: center; }
+.hud button.quiet { pointer-events: auto; padding: .18rem .45rem; font-size: .68rem; box-shadow: 2px 2px 0 #2b2418; }
+.hud button.quiet.muted { opacity: .65; }
+.tip { position: fixed; z-index: 2; left: 50%; top: calc(max(.4rem, env(safe-area-inset-top)) + 2.35rem); transform: translateX(-50%); max-width: 92vw; padding: .25rem .75rem; background: rgba(236, 230, 214, .94); border: 2px solid #2b2418; box-shadow: 3px 3px 0 #2b2418; font-size: .83rem; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.pop.long { font-size: 1.25rem; white-space: normal; width: 90vw; text-align: center; }
+#next { position: fixed; z-index: 2; left: 28%; top: 89.5%; transform: translate(-50%, -50%); margin: 0; padding: .55rem .95rem; font-size: .86rem; white-space: nowrap; }
 #next:active { transform: translate(calc(-50% + 2px), calc(-50% + 2px)); }
-#blow { position: fixed; z-index: 2; left: 25%; top: 90%; transform: translate(-50%, -50%); margin: 0; padding: .5rem .95rem; font-size: .82rem; white-space: nowrap; touch-action: none; }
+#blow { position: fixed; z-index: 2; left: 50%; top: 89.5%; transform: translate(-50%, -50%); margin: 0; padding: .55rem 1.1rem; font-size: .86rem; white-space: nowrap; touch-action: none; }
+#blow.corner { left: 17%; top: 69%; padding: .38rem .72rem; font-size: .74rem; }
 #blow:active { transform: translate(calc(-50% + 2px), calc(-50% + 2px)); }
