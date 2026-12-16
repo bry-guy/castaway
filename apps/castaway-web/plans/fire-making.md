@@ -13,33 +13,37 @@ it Season 51's week 12 scored game. Client-only, unscored, no database migration
   `Cache-Control: no-store` and a content-hash `?v=<fireBuild>` query string on `fire-making.js` and `fire-making.css`.
 - Admin-only "Test Fire Making" panel on `/games` linking to `/games/fire-making`.
 - Assets under `internal/httpapi/site/assets/fire-making.{html,js,css}`, reusing Tilt Table's card/HUD/stamp styles,
-  Stack 'Em Up's portrait lock ("Turn your phone upright" in landscape), and Hold the Line's noon-beach art style and
-  iOS `DeviceMotionEvent.requestPermission()` flow.
+  Stack 'Em Up's portrait lock ("Turn your phone upright" in landscape), and iOS `DeviceMotionEvent.requestPermission()`
+  flow, set at Survivor Tribal Council at night (thatched tiki pavilion, carved pillars, curved benches, central fire
+  pit, flickering torches, raised cast-iron fire bowl with bamboo uprights, rope, and spring-up tribe flag).
+- Compact wooden supply table at the bottom (~18.5% height) with strictly phased items (no `TOOLS`/`WOOD` split).
+- Minimal synthesized Web Audio sound effects (gentle foley for scraping, flint sparks, blowing, crackle, ignition,
+  fire out, and win chime) with an `SFX` / `Muted` HUD toggle.
 - Best time kept in `localStorage` (`fire-making-best`).
 
 ## Gameplay
 
-Four sequential phases; only the current phase's tools pop into the bottom woven-mat tray (tools on the left, wood on
-the right), with a one-line coaching hint in the sky and one progress/speed meter above the tray:
+Four strictly sequential phases; only the current phase's items appear on the small wooden table in front of you, with
+a one-line coaching hint at the top and one progress/speed meter above the table:
 
-1. **Shavings (`1/4`)**: drag the magnesium block over the coconut-husk nest, then scrape the knife back and forth
-   across it to pile shavings onto the tinder. "Strike now" unlocks at `SHAVE_MIN` (`0.2`); a full pile (`1.0`) advances
-   automatically.
-2. **Spark (`2/4`)**: drag the ferro rod into the nest, then drag the striker down the rod. Sparks only fly reliably
-   within the speed band (`V_SLOW` 2.5 to `V_FAST` 7.0 rod-lengths/s): too slow throws nothing, too fast throws few and
-   they spray wide. Each landed spark catches with probability `SPARK_CATCH * shavings^SHAVE_EXP * quality`, with
-   immediate speed feedback ("Too slow", "Good!", "Too fast") and a live speed-zone meter.
+1. **Shavings (`1/4`)**: place the magnesium block onto the rim of the iron fire bowl above the coconut-husk nest, then
+   scrape the machete across it to pile shavings onto the tinder. "Strike flint" unlocks at `SHAVE_MIN` (`0.2`); a full
+   pile (`1.0`) advances automatically.
+2. **Flint (`2/4`)**: the magnesium block flips onto its dark flint spine angled down into the husk, and the machete
+   sits ready on the table. Drag the machete firmly down the flint within the speed band (`V_SLOW` 2.5 to `V_FAST` 7.0
+   flint-lengths/s): too slow throws nothing, too fast throws few and they spray wide. Each landed spark catches with
+   probability `SPARK_CATCH * shavings^SHAVE_EXP * quality`, with immediate speed feedback and a live speed-zone meter.
 3. **Blow (`3/4`)**: fan the phone front-to-back along the screen normal (`devicemotion` z-axis oscillation over
    `FAN_WINDOW` s requiring `FAN_HALVES` half-swings so single jerks are ignored). Gentle steady fanning grows the
    ember into a flame; stopping lets it die; wild over-fanning (`> AIR_WILD`) on a fragile ember (`< EMBER_FRAGILE`)
    blows it out. Desktop/denied-motion fallback: hold `Blow` or `Space`.
-4. **Build (`4/4`)**: varied sticks (thickness 1–4, length 0.55–1) pop into the right tray from shuffled bags (first
-   deal starts with twigs so a fresh flame isn't starved). Thin sticks catch fast and burn out fast; thick sticks need
-   a strong fire (`heat >= IGN * d`) or they soak up heat (`ABSORB * d^2 * l`) and smother it. Fanning boosts heat by
-   up to `AIR_BOOST` (30%).
-5. **Win & setbacks**: holding `heat >= ROPE_H` (`16`) for `ROPE_BURN` (`3.5 s`) chars and snaps the horizontal rope
-   above the pit and stops the clock. If the fire dies, it drops back to `blow` when coals remain (`coal >= COAL_MIN`),
-   otherwise back to `spark`. A `Restart` button in the HUD resets at any time.
+4. **Build (`4/4`)**: varied sticks (thickness 1–4, length 0.55–1) stock across the small table from shuffled bags (first
+   deal starts with twigs so a fresh flame isn't starved). Placed wood stacks upward into a teepee rising out of the
+   iron bowl toward the rope. Thin sticks catch fast and burn out fast; thick logs need a strong fire (`heat >= IGN * d`)
+   or they soak up heat (`ABSORB * d^2 * l`) and smother it. Fanning boosts heat by up to `AIR_BOOST` (30%).
+5. **Win & setbacks**: holding `heat >= ROPE_H` (`16`) for `ROPE_BURN` (`3.5 s`) chars and snaps the horizontal rope,
+   releasing the tribe flag upward and stopping the clock. If the ember or flame dies, you start all over at `1/4
+   Shavings` with a fresh husk (clock keeps running). A `Restart` button in the HUD resets at any time.
 
 ## Verification
 
