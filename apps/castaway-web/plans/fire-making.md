@@ -17,9 +17,11 @@ it Season 51's week 12 scored game. Client-only, unscored, no database migration
   flow, set at Survivor Tribal Council at night (thatched tiki pavilion, carved pillars, curved benches, central fire
   pit, flickering torches, raised cast-iron fire bowl with bamboo uprights, rope, and spring-up tribe flag).
 - Compact wooden supply table at the bottom (~18.5% height) with strictly phased items (no `TOOLS`/`WOOD` split).
-- Phone-speaker-tuned synthesized Web Audio sound effects (iOS `"playback"` audio session + post-permission resume,
-  compressor headroom, pink-noise blowing/fire beds, metallic scrape & flint strike, wood clack, smothering hiss,
-  crackle, ignition, fire out, and rope-snap win chord) with an `SFX` / `Muted` HUD toggle.
+- Subtle synthesized Web Audio foley tuned for phone speakers (iOS `"playback"` audio session + post-permission resume,
+  no constant background noise bed — only soft distant crinkling fire pops, rhythmic metallic *tink tink tink* magnesium
+  chipping, sweeping *shhhiink* flint strikes, speed-scaled subtle hand-fan puffs *pfft / pffffffft / pft pft pft*,
+  soft wood clack, smothering hiss, ignition, fire out, and a Survivor-style tribal drum + vocal chant win sting) with
+  an `SFX` / `Muted` HUD toggle.
 - Best time kept in `localStorage` (`fire-making-best`).
 
 ## Gameplay
@@ -45,9 +47,10 @@ a one-line coaching hint at the top and one progress/speed meter above the table
    16.4 / 26.0`), so smaller wood alone caps well below `ROPE_H` (`20`) and players must genuinely ladder all the way
    up to big logs (`d=4`). Adding wood too thick for the current fire chokes and chills it: a giant log on a tiny fire
    smothers it out, while a slightly-too-big stick diminishes the fire into a struggling smaller flame without
-   necessarily killing it. Small/diminished fires (`< SMALL_END`, `9.0`) remain strongly fannable — and still vulnerable
-   to wild over-fanning (`< BLOWOUT_H`, `4.5`) — so a player can fan a diminished fire back to life and re-ladder, while
-   fanning has no effect once the fire is big (`>= 9.0`).
+   necessarily killing it. Small/diminished fires (`< SMALL_END`, `8.2`) remain fannable — and still vulnerable to wild
+   over-fanning (`< BLOWOUT_H`, `3.8`) — so a player can fan a diminished fire back to life and re-ladder, while fanning
+   fades quadratically to zero by stage 3 (`NEED[3] = 8.2`) so bigger fires don't need fanning and stage 3–4 logs are
+   unaffected.
 5. **Win & setbacks**: holding `heat >= ROPE_H` (`20`) for `ROPE_BURN` (`4.5 s`) chars and snaps the horizontal rope,
    releasing the tribe flag upward and stopping the clock. If the ember or flame dies (smothered, starved, or blown out),
    you start all over at `1/4 Shavings` with a fresh husk (clock keeps running). A `Restart` button in the HUD resets at
@@ -64,11 +67,11 @@ a one-line coaching hint at the top and one progress/speed meter above the table
   - Laddering & smothering: 1 giant log (`d=4`) on a fresh flame (`heat=1.4`) smothers it out in 0.47 s; a slightly too
     big branch (`d=3`) on a twig fire diminishes it without killing it, and fanning + re-laddering recovers and ignites
     it; spamming `d=1..3` without `d=4` caps at `16.0 < ROPE_H (20)`.
-  - Build fanning: wild fanning (`32 m/s²`) blows out a small fire in 0.65 s; on a big fire (`heat=12`), `air=0`, `7`,
-    and `32` produce identical heat (`12.461`).
-  - Full-run simulations (20 seeds): good player with small-fire fanning 20/20 won, median **62.9 s** (61.4–71.3 s, 0.00
-    outs); good player without build fanning 20/20 won, median **65.5 s**; first-try player 15/20 won, median **144.4 s**
-    (103.6–280.3 s, 1.50 avg outs).
+  - Build fanning: wild fanning (`32 m/s²`) blows out a small fire in 0.70 s; at stage 3 (`heat = 8.2`) and above
+    (`heat = 12`), `air = 0`, `7`, and `32` produce identical heat (`smallness(8.2) = 0`).
+  - Full-run simulations (20 seeds): good player with small-fire fanning 20/20 won, median **63.4 s** (61.8–71.2 s, 0.00
+    outs); good player without build fanning 20/20 won, median **64.9 s**; first-try player 15/20 won, median **145.3 s**
+    (103.4–278.8 s, 1.45 avg outs).
 - Mobile-portrait (`390×844`) Playwright screenshots captured and visually checked under
   `artifacts/fire-making-{1-intro,2-shave,3-spark,4-blow,5-build,6-win}.png` with zero console/page errors.
 - Untested on physical hardware: real-phone `devicemotion` z-axis fanning feel, threshold tuning, and phone speaker SFX
