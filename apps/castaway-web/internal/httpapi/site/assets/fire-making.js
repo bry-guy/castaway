@@ -29,33 +29,44 @@ const EMBER0 = 0.12;           // a caught spark's ember (a flame at 1)
 const EMBER_GROW = 0.10;       // per second at full air
 const EMBER_DECAY = 0.025;     // per second with no air
 const EMBER_FRAGILE = 0.35, OVER_KILL = 1.2; // under FRAGILE, over-fanning takes OVER_KILL per s per AIR_WILD over it
-// Building. Heat is the fire's size: the flame reaches the rope at ROPE_H. It follows what's burning, losing COOL of
-// itself per second; cold wood on the fire soaks up ABSORB · d² · l per second until it lights.
-const HEAT0 = 1.2, COOL = 0.45, ROPE_H = 16, ROPE_BURN = 3.5, HEAT_OUT = 0.25; // the rope burns through after ROPE_BURN s at ROPE_H; under HEAT_OUT it's out
-const TINDER_P = 1.5, TINDER_LIFE = 16, TINDER_RELIGHT = 0.5; // the lit nest's heat and how long it lasts
-// Sticks: thickness d (1 twig, 2 finger, 3 wrist, 4 log) and length l (0.55–1). A stick lights once warmed through:
-// warmth rises at (heat − IGN·d)/(WARM·d) per second (falls below that heat), then it gives POW·d·l heat for
-// LIFE·d^LIFE_EXP·l s, fading over the last FADE of it.
-const IGN = 1.2, WARM = 1.4, ABSORB = 0.13, POW = 1.12, LIFE = 7.5, LIFE_EXP = 1.35, FADE = 0.3;
-const AIR_BOOST = 0.3;         // fanning a lit fire adds this share of its heat
-const TRAY_STICKS = 5, STOCK_EVERY = 1.0, STOCK_FIRST = 0.25; // the wood table: sticks, refill gap (s), and first fill gap
-const BAG = [1, 1, 1, 2, 2, 3, 4]; // sticks come in shuffled bags of these thicknesses
+// Building. Heat is the fire's size: the flame reaches the rope at ROPE_H. Each thickness d (1 twig, 2 finger,
+// 3 branch, 4 big log) has an ignition threshold NEED[d], a flame-height ceiling CAP_H[d], power POW[d], warm-up
+// time WARM_S[d], and burn duration LIFE[d]. Small wood alone caps well below ROPE_H, so you must genuinely ladder
+// 1 → 2 → 3 → 4. Cold wood placed above the fire's current heat chokes and chills it: a giant log on a tiny fire
+// smothers it out, while a slightly-too-big stick diminishes it so you can fan it back up and re-ladder.
+// Small fires (< SMALL_END) respond strongly to gentle fanning and can still be blown out by wild fanning (< BLOWOUT_H);
+// once the fire is big (>= SMALL_END), fanning no longer matters.
+const HEAT0 = 1.4, COOL = 0.42, ROPE_H = 20, ROPE_BURN = 4.5, HEAT_OUT = 0.25; // rope burns after ROPE_BURN s at ROPE_H; under HEAT_OUT it's out
+const TINDER_P = 1.15, TINDER_CAP = 2.8, TINDER_LIFE = 24, TINDER_RELIGHT = 0.5; // the lit nest's heat, ceiling, and lifetime
+const NEED = [0, 1.0, 3.8, 8.2, 13.5];       // heat required to warm & ignite stick thickness 1..4
+const CAP_H = [0, 5.6, 10.8, 16.4, 26.0];    // max fire heat wood of thickness 1..4 can sustain on its own
+const POW = [0, 1.65, 2.95, 4.6, 6.8];       // burning heat rate per unit length
+const WARM_S = [0, 1.4, 2.5, 3.6, 4.8];      // baseline seconds to ignite once fire is comfortably above NEED[d]
+const LIFE = [0, 13, 24, 36, 52];            // burn duration (s) per unit length
+const FADE = 0.3;
+const SMALL_FULL = 2.2, SMALL_END = 9.0;     // full fanning effect <= SMALL_FULL, fades to zero by SMALL_END
+const AIR_BOOST_SMALL = 1.15, AIR_STIR = 0.85; // gentle fanning oxygen boost & flare on small/diminished fires
+const BLOWOUT_H = 4.5, BUILD_OVER_KILL = 7.5; // wild fanning (> AIR_WILD) blows out small fires below BLOWOUT_H
+const TRAY_STICKS = 5, STOCK_EVERY = 1.1, STOCK_FIRST = 0.22; // the wood table: sticks, refill gap (s), and first fill gap
+const BAG = [1, 1, 2, 2, 3, 3, 4, 4]; // sticks come in balanced shuffled bags across all 4 thicknesses
 
 // <model> (pure: no page state; a self-check can evaluate this part alone)
 function mulberry32(a) {
   return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 const air01 = (air) => Math.max(0, Math.min(1, (air - AIR_MIN) / (AIR_GOOD - AIR_MIN)));
-const need = (d) => IGN * d;
-const lifeOf = (d, l) => LIFE * d ** LIFE_EXP * l;
+const need = (d) => NEED[d];
+const lifeOf = (d, l) => LIFE[d] * l;
+const smallness = (h) => Math.max(0, Math.min(1, 1 - (h - SMALL_FULL) / (SMALL_END - SMALL_FULL)));
+const capFactor = (h, cap) => Math.max(0, Math.min(1, (cap - h) / (cap * 0.38)));
 // phase: shave, spark, blow, build, won.
 function newFire(seed) {
   return { phase: "shave", t: 0, shavings: 0, glow: 0, heat: 0, tinder: 1, rope: 0, sticks: [], tray: [],
-    stockT: 0, filled: false, bag: [], outs: 0, smother: false, rnd: mulberry32(seed >>> 0) };
+    stockT: 0, filled: false, bag: [], outs: 0, smother: false, overFan: false, rnd: mulberry32(seed >>> 0) };
 }
 function resetToShave(f) {
   f.phase = "shave"; f.shavings = 0; f.glow = 0; f.heat = 0; f.tinder = 1; f.rope = 0;
-  f.sticks = []; f.tray = []; f.bag = []; f.filled = false; f.stockT = 0; f.smother = false; f.outs++;
+  f.sticks = []; f.tray = []; f.bag = []; f.filled = false; f.stockT = 0; f.smother = false; f.overFan = false; f.outs++;
 }
 function shave(f, lens, dt) { // lens: block lengths scraped over dt s
   const add = SHAVE_PER_LEN * Math.min(lens, SHAVE_VMAX * dt);
@@ -91,37 +102,78 @@ function stock(f, dt) { // the wood table refills: a new stick, or null
   if (f.tray.length >= TRAY_STICKS) { f.filled = true; return null; }
   if ((f.stockT += dt) < (f.filled ? STOCK_EVERY : STOCK_FIRST)) return null;
   f.stockT = 0;
-  if (!f.bag.length) {
-    f.bag = BAG.slice();
-    for (let i = f.bag.length - 1; i > 0; i--) { const j = Math.floor(f.rnd() * (i + 1)); [f.bag[i], f.bag[j]] = [f.bag[j], f.bag[i]]; }
-    if (!f.filled) f.bag.push(2, 1, 1); // first deal always starts with twigs so a fresh flame isn't starved
+  let d;
+  if (!f.filled) {
+    // First deal spans the whole 1..4 ladder so order is a real choice from the very first stick.
+    d = [1, 1, 2, 3, 4][f.tray.length];
+  } else {
+    // Keep all 4 sizes stocked so a diminished fire is never locked out of twigs and a roaring fire isn't starved of logs.
+    const missing = [1, 2, 3, 4].filter((k) => !f.tray.some((s) => s.d === k));
+    if (missing.length) {
+      d = f.heat >= NEED[3] ? missing[missing.length - 1] : missing[0];
+    } else {
+      if (!f.bag.length) {
+        f.bag = BAG.slice();
+        for (let i = f.bag.length - 1; i > 0; i--) { const j = Math.floor(f.rnd() * (i + 1)); [f.bag[i], f.bag[j]] = [f.bag[j], f.bag[i]]; }
+      }
+      d = f.bag.pop();
+    }
   }
-  const st = { d: f.bag.pop(), l: 0.55 + 0.45 * f.rnd() };
+  const st = { d, l: 0.6 + 0.4 * f.rnd() };
   f.tray.push(st);
   return st;
 }
 function addStick(f, st) { // from the table onto the fire
   const i = f.tray.indexOf(st);
   if (i >= 0) f.tray.splice(i, 1);
-  Object.assign(st, { warm: 0, lit: false, fuel: lifeOf(st.d, st.l), life: lifeOf(st.d, st.l) });
+  Object.assign(st, { warm: 0, lit: false, chill: 1, fuel: lifeOf(st.d, st.l), life: lifeOf(st.d, st.l) });
   f.sticks.push(st);
 }
-const power = (st) => POW * st.d * st.l * Math.min(1, st.fuel / (FADE * st.life));
-function buildStep(f, air, dt) { // → "won", "dead" (fire went out: start all over) or null
-  let gen = 0, absorb = 0;
-  if (f.tinder > 0) { gen += TINDER_P; f.tinder = Math.max(0, f.tinder - dt / TINDER_LIFE); }
+const power = (st) => POW[st.d] * st.l * Math.min(1, st.fuel / (FADE * st.life));
+function buildStep(f, air, dt) { // → "won", "blown" (over-fanned small fire out), "dead" (smothered/starved out) or null
+  let gen = 0, absorb = 0, choke = 0, wrong = 0;
+  if (f.tinder > 0) {
+    gen += TINDER_P * capFactor(f.heat, TINDER_CAP);
+    f.tinder = Math.max(0, f.tinder - dt / TINDER_LIFE);
+  }
   for (const st of f.sticks) {
-    if (st.lit) { gen += power(st); st.fuel -= dt; continue; }
-    st.warm = Math.max(0, st.warm + (f.heat - need(st.d)) / (WARM * st.d) * dt);
-    absorb += ABSORB * st.d * st.d * st.l;
-    if (st.warm >= 1) st.lit = true;
+    if (st.lit) {
+      gen += power(st) * capFactor(f.heat, CAP_H[st.d]);
+      st.fuel -= dt;
+      continue;
+    }
+    const nd = NEED[st.d];
+    if (f.heat >= nd) {
+      const rate = Math.min(1.8, 0.4 + (f.heat - nd) / Math.max(1.5, nd * 0.45)) / WARM_S[st.d];
+      st.warm += rate * dt;
+      st.chill = Math.max(0, (st.chill ?? 0) - dt / 1.5);
+      absorb += 0.12 * st.d * st.l;
+      if (st.warm >= 1) st.lit = true;
+    } else {
+      st.warm = Math.max(0, st.warm - 0.35 * dt);
+      const gap = 1 - f.heat / nd, mass = 0.65 + 0.35 * st.l;
+      st.chill = Math.max(0.45, (st.chill ?? 1) - dt / 4.5);
+      // Quadratic gap on fixed smothering: giant log on tiny fire crushes it out; 1 tier too big diminishes without insta-killing.
+      const c = 0.44 * st.d * mass * gap * st.chill;
+      const fix = 0.145 * st.d * st.d * mass * gap * gap * (0.4 + 0.6 * st.chill);
+      const knock = 0.16 * st.d * mass * gap * st.chill * f.heat;
+      choke += c; absorb += fix + knock; wrong += c + fix + knock;
+    }
   }
   f.sticks = f.sticks.filter((st) => !st.lit || st.fuel > 0);
-  gen *= 1 + AIR_BOOST * air01(air);
-  f.smother = absorb > gen - COOL * f.heat && absorb > 0.3;
-  f.heat = Math.max(0, f.heat + (gen - absorb - COOL * f.heat) * dt);
+  const effChoke = Math.min(0.88, choke);
+  gen *= 1 - effChoke;
+  const sm = smallness(f.heat), over = Math.max(0, air - AIR_WILD) / AIR_WILD;
+  const frag = Math.max(0, 1 - f.heat / BLOWOUT_H);
+  const a = air01(air) * (frag > 0 ? Math.max(0, 1 - over * 2) : 1);
+  if (gen > 0) gen = gen * (1 + AIR_BOOST_SMALL * sm * a) + AIR_STIR * sm * a;
+  const blowLoss = over > 0 && frag > 0 ? BUILD_OVER_KILL * frag * over : 0;
+  f.overFan = blowLoss > 0.15;
+  const net = gen - absorb - COOL * f.heat - blowLoss;
+  f.smother = wrong > 0.22 && (effChoke > 0.15 || net < -0.1);
+  f.heat = Math.max(0, f.heat + net * dt);
   if (f.heat >= ROPE_H && (f.rope += dt / ROPE_BURN) >= 1) { f.phase = "won"; return "won"; }
-  if (f.heat < HEAT_OUT) { resetToShave(f); return "dead"; }
+  if (f.heat < HEAT_OUT) { const blown = f.overFan; resetToShave(f); return blown ? "blown" : "dead"; }
   return null;
 }
 // Fanning: feed it the acceleration along the screen normal (m/s²) and the time (s); strength(t) is the air.
@@ -152,80 +204,120 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (u) => { u = clamp(u, 0, 1); const c = 1.7; return 1 + (c + 1) * (u - 1) ** 3 + c * (u - 1) ** 2; }; // easeOutBack: the pop-in
 const INK = "#1c150e", ROPE = "#d9c08a";
 
-// ---- minimal Web Audio sound effects (gentle tactile foley, zero audio files) ----
+// ---- Web Audio sound effects (phone-speaker-tuned foley, compressor headroom, iOS playback session) ----
 const sfx = (() => {
-  let ac = null, master = null, nbuf = null, blowGain = null, blowFilter = null;
+  let ac = null, master = null, whiteBuf = null, pinkBuf = null;
+  let blowGain = null, blowFilter = null, fireGain = null, fireFilter = null;
   let muted = false, lastScrape = 0, lastSpark = 0, lastCrackle = 0;
+  const MASTER_VOL = 0.9;
   function init() {
-    if (ac) { if (ac.state === "suspended") ac.resume().catch(() => {}); return; }
+    // Use "playback" audio session on iOS Safari 17+ so game SFX plays at full volume even if the ringer switch is muted.
+    if (navigator.audioSession) { try { navigator.audioSession.type = "playback"; } catch {} }
+    if (ac) { if (ac.state !== "running") ac.resume().catch(() => {}); return; }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     try {
       ac = new Ctx();
-      master = ac.createGain(); master.gain.value = muted ? 0 : 0.2; master.connect(ac.destination);
-      nbuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
-      const d = nbuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      const src = ac.createBufferSource(); src.buffer = nbuf; src.loop = true;
-      blowFilter = ac.createBiquadFilter(); blowFilter.type = "lowpass"; blowFilter.frequency.value = 440;
+      const comp = ac.createDynamicsCompressor();
+      comp.threshold.value = -10; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.12;
+      master = ac.createGain(); master.gain.value = muted ? 0 : MASTER_VOL;
+      master.connect(comp); comp.connect(ac.destination);
+      // Silent 1-sample prime inside the user gesture to unlock iOS WebKit audio reliably.
+      const prime = ac.createBufferSource(); prime.buffer = ac.createBuffer(1, 1, 22050); prime.connect(ac.destination); prime.start(0);
+      const len = ac.sampleRate * 2;
+      whiteBuf = ac.createBuffer(1, len, ac.sampleRate);
+      pinkBuf = ac.createBuffer(1, len, ac.sampleRate);
+      const wd = whiteBuf.getChannelData(0), pd = pinkBuf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, pk = 0.001;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1; wd[i] = w;
+        b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520; b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+        const p = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
+        pd[i] = p; if (Math.abs(p) > pk) pk = Math.abs(p);
+      }
+      for (let i = 0; i < len; i++) pd[i] /= pk; // full-scale pink noise for rich phone-audible wind & fire beds
+      const bSrc = ac.createBufferSource(); bSrc.buffer = pinkBuf; bSrc.loop = true;
+      blowFilter = ac.createBiquadFilter(); blowFilter.type = "bandpass"; blowFilter.frequency.value = 650; blowFilter.Q.value = 0.85;
       blowGain = ac.createGain(); blowGain.gain.value = 0;
-      src.connect(blowFilter); blowFilter.connect(blowGain); blowGain.connect(master); src.start();
+      bSrc.connect(blowFilter); blowFilter.connect(blowGain); blowGain.connect(master); bSrc.start();
+      const fSrc = ac.createBufferSource(); fSrc.buffer = pinkBuf; fSrc.loop = true;
+      fireFilter = ac.createBiquadFilter(); fireFilter.type = "bandpass"; fireFilter.frequency.value = 340; fireFilter.Q.value = 0.7;
+      fireGain = ac.createGain(); fireGain.gain.value = 0;
+      fSrc.connect(fireFilter); fireFilter.connect(fireGain); fireGain.connect(master); fSrc.start();
+      if (ac.state !== "running") ac.resume().catch(() => {});
     } catch { ac = null; }
   }
-  function noise(dur, type, f0, f1, q, vol) {
+  function noise(dur, type, f0, f1, q, vol, pink = false) {
     if (!ac || muted) return;
+    if (ac.state !== "running") ac.resume().catch(() => {});
     const now = ac.currentTime, src = ac.createBufferSource(), flt = ac.createBiquadFilter(), g = ac.createGain();
-    src.buffer = nbuf; flt.type = type; flt.Q.value = q;
+    src.buffer = pink ? pinkBuf : whiteBuf; flt.type = type; flt.Q.value = q;
     flt.frequency.setValueAtTime(f0, now);
-    if (f1 !== f0) flt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + dur);
+    if (f1 !== f0) flt.frequency.exponentialRampToValueAtTime(Math.max(50, f1), now + dur);
     g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + Math.min(0.012, dur * 0.25));
-    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
-    src.connect(flt); flt.connect(g); g.connect(master); src.start(now, Math.random() * 0.5, dur + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(flt); flt.connect(g); g.connect(master); src.start(now, Math.random() * 1.2, dur + 0.02);
   }
   function tone(dur, type, f0, f1, vol, delay = 0) {
     if (!ac || muted) return;
+    if (ac.state !== "running") ac.resume().catch(() => {});
     const now = ac.currentTime + delay, osc = ac.createOscillator(), g = ac.createGain();
     osc.type = type; osc.frequency.setValueAtTime(f0, now);
-    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + dur);
+    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(50, f1), now + dur);
     g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(g); g.connect(master); osc.start(now); osc.stop(now + dur + 0.02);
   }
   return {
     unlock: init,
     toggle() {
       muted = !muted;
-      if (master && ac) master.gain.setTargetAtTime(muted ? 0 : 0.2, ac.currentTime, 0.02);
+      if (master && ac) master.gain.setTargetAtTime(muted ? 0 : MASTER_VOL, ac.currentTime, 0.02);
       return muted;
     },
-    snap() { tone(0.055, "sine", 170, 82, 0.34); noise(0.03, "bandpass", 650, 420, 1.5, 0.12); },
-    flip() { tone(0.045, "triangle", 270, 420, 0.2); },
+    snap() { tone(0.065, "triangle", 420, 140, 0.52); noise(0.045, "bandpass", 1150, 680, 1.4, 0.42); },
+    flip() { tone(0.06, "triangle", 340, 580, 0.42); noise(0.03, "bandpass", 1500, 950, 1.5, 0.25); },
     scrape() {
-      const t = performance.now(); if (t - lastScrape < 68) return; lastScrape = t;
-      noise(0.04, "bandpass", 2600 + Math.random() * 600, 1900, 3.2, 0.22);
+      const t = performance.now(); if (t - lastScrape < 65) return; lastScrape = t;
+      noise(0.055, "bandpass", 2200 + Math.random() * 700, 1500, 1.3, 0.54);
+      tone(0.04, "sawtooth", 860 + Math.random() * 180, 620, 0.11);
     },
     spark(verdict) {
       const t = performance.now(); if (t - lastSpark < 55) return; lastSpark = t;
-      if (verdict === "slow") { noise(0.035, "bandpass", 950, 700, 2.2, 0.14); return; }
-      noise(0.048, "bandpass", 4200 + Math.random() * 900, 2600, 2.5, verdict === "good" ? 0.26 : 0.18);
-      if (verdict === "good") tone(0.025, "sine", 3200 + Math.random() * 1400, 2100, 0.07);
+      if (verdict === "slow") { noise(0.05, "bandpass", 920, 620, 1.5, 0.36); return; }
+      if (verdict === "fast") { noise(0.045, "highpass", 3400, 2600, 1.0, 0.42); return; }
+      noise(0.065, "bandpass", 3200 + Math.random() * 1000, 1900, 1.2, 0.65);
+      tone(0.04, "triangle", 2600 + Math.random() * 1100, 1700, 0.24);
     },
-    catch() { tone(0.09, "sine", 190, 340, 0.22); noise(0.18, "bandpass", 340, 950, 1.4, 0.34); },
-    flame() { noise(0.28, "bandpass", 220, 560, 1.2, 0.38); tone(0.16, "sine", 140, 230, 0.18); },
-    ignite() { noise(0.032, "highpass", 1500, 1100, 1.0, 0.22); tone(0.05, "sine", 210, 120, 0.16); },
+    catch() {
+      noise(0.24, "bandpass", 600, 2200, 1.1, 0.72, true);
+      noise(0.16, "highpass", 2800, 2200, 1.0, 0.38);
+      tone(0.14, "triangle", 240, 520, 0.35);
+    },
+    flame() { noise(0.38, "bandpass", 280, 950, 0.85, 0.82, true); tone(0.22, "triangle", 190, 360, 0.36); },
+    ignite() { noise(0.065, "bandpass", 2000, 1100, 1.1, 0.56); noise(0.14, "bandpass", 440, 820, 0.9, 0.46, true); },
+    hiss() { noise(0.24, "bandpass", 1450, 520, 1.0, 0.58, true); tone(0.10, "triangle", 230, 105, 0.46); },
     crackle() {
-      const t = performance.now(); if (t - lastCrackle < 140) return; lastCrackle = t;
-      noise(0.015, "highpass", 2100 + Math.random() * 1200, 1600, 1.2, 0.11);
+      const t = performance.now(); if (t - lastCrackle < 130) return; lastCrackle = t;
+      noise(0.022, "bandpass", 1800 + Math.random() * 2200, 1200, 1.3, 0.32 + Math.random() * 0.16);
     },
-    out() { noise(0.22, "lowpass", 640, 130, 1.0, 0.28); tone(0.16, "sine", 210, 110, 0.14); },
+    out() { noise(0.36, "bandpass", 950, 220, 0.9, 0.7, true); tone(0.24, "triangle", 280, 120, 0.34); },
     win() {
-      noise(0.05, "bandpass", 1500, 900, 2.0, 0.32);
-      [523.25, 659.25, 783.99].forEach((f, i) => tone(0.26, "triangle", f, f, 0.22, 0.05 + i * 0.11));
+      noise(0.07, "bandpass", 1800, 800, 1.4, 0.75);
+      tone(0.08, "triangle", 180, 75, 0.5);
+      [523.25, 659.25, 783.99, 1046.5].forEach((fr, i) => tone(0.34, "triangle", fr, fr, 0.42, 0.05 + i * 0.10));
     },
-    blow(level) {
-      if (!ac || !blowGain) return;
-      const now = ac.currentTime, v = muted ? 0 : clamp(level, 0, 1);
-      blowGain.gain.setTargetAtTime(v * 0.24, now, 0.08);
-      blowFilter.frequency.setTargetAtTime(340 + v * 360, now, 0.08);
+    ambient(blowLevel, wild, fireLevel) { // called once per animation frame (never 120 Hz) for smooth WebKit ramps
+      if (!ac || !blowGain || !fireGain) return;
+      const now = ac.currentTime;
+      const bv = muted ? 0 : clamp(blowLevel, 0, 1), fv = muted ? 0 : clamp(fireLevel, 0, 1);
+      blowGain.gain.setTargetAtTime(bv * (wild ? 0.72 : 0.56), now, 0.07);
+      blowFilter.frequency.setTargetAtTime(wild ? 1550 : 480 + bv * 680, now, 0.07);
+      blowFilter.Q.setTargetAtTime(wild ? 1.5 : 0.85, now, 0.07);
+      fireGain.gain.setTargetAtTime(fv * 0.38, now, 0.12);
+      fireFilter.frequency.setTargetAtTime(280 + fv * 380, now, 0.12);
     },
   };
 })();
@@ -265,7 +357,7 @@ addEventListener("resize", () => resize());
 // kind: block (magnesium), flint (flipped block, flint spine up), machete, stick.
 let items = [];
 const SIZES = { block: [112, 28], flint: [148, 22], machete: [126, 22] };
-const THICK = [0, 5, 9, 13, 18];
+const THICK = [0, 4.5, 8.5, 14, 21];
 const STICK_SLOTS = [[0.28, 0.30], [0.72, 0.30], [0.22, 0.69], [0.51, 0.69], [0.79, 0.69]];
 function size(it) { return it.kind === "stick" ? [it.st.l * 116 * U, THICK[it.st.d] * U] : SIZES[it.kind].map((v) => v * U); }
 function home(it) {
@@ -356,7 +448,7 @@ function enter(p, why) {
 let stockSticks = false;
 function slotFor() { for (let i = 0; i < TRAY_STICKS; i++) if (!items.some((it) => it.kind === "stick" && it.gone == null && !it.onFire && it.slot === i)) return i; return 0; }
 function win() {
-  phase = "done"; burst = performance.now() / 1000; sfx.blow(0); sfx.win(); navigator.vibrate?.([30, 50, 30, 50, 60]);
+  phase = "done"; burst = performance.now() / 1000; sfx.ambient(0, false, 0.25); sfx.win(); navigator.vibrate?.([30, 50, 30, 50, 60]);
   hud(); show("tip", false); show("blow", false); show("next", false);
   const ms = Math.round(f.t * 1000), prev = best(), isBest = !prev || ms < prev;
   if (isBest) localStorage.setItem(BEST_KEY, ms);
@@ -387,9 +479,14 @@ function letGo(e) {
   if (it.kind === "block" && f.phase === "shave" && Math.hypot(it.x - L.block.x, it.y - L.block.y) < 105 * U) {
     it.placed = true; sfx.snap(); navigator.vibrate?.(10);
   } else if (it.kind === "stick" && f.phase === "build" && Math.abs(it.x - L.nest.x) < L.pit.rx * 1.1 && it.y < L.meterY && it.y > L.ropeY) {
+    const nd = need(it.st.d), tooBig = f.heat < nd;
     addStick(f, it.st); it.onFire = placeOnTeepee(it.st);
-    sfx.snap(); navigator.vibrate?.(10);
-    if (f.heat < need(it.st.d)) say(it.st.d >= 3 ? "Too thick for it yet!" : "Wait for it…", "#ffd27a");
+    if (tooBig) {
+      sfx.hiss(); navigator.vibrate?.([15, 25, 15]);
+      say((nd - f.heat) / nd > 0.6 ? "Way too big! Smothering!" : "Too thick! Fan & add thinner wood", (nd - f.heat) / nd > 0.6 ? "#ff9b7a" : "#ffd27a");
+    } else {
+      sfx.snap(); navigator.vibrate?.(10);
+    }
   }
   home(it);
 }
@@ -482,19 +579,15 @@ function step(dt) {
   if (phase !== "play") return;
   f.t += dt; airNow = air();
   if (f.phase === "blow") {
-    sfx.blow(air01(airNow));
     const ev = blowStep(f, airNow, dt);
     if (ev === "flame") enter("build");
     else if (ev) enter("shave", ev);
   } else if (f.phase === "build") {
-    sfx.blow(air01(airNow) * 0.65);
     const lit = f.sticks.filter((s) => s.lit).length, ev = buildStep(f, airNow, dt);
     if (f.sticks.filter((s) => s.lit).length > lit) { sfx.ignite(); navigator.vibrate?.(8); }
-    if (Math.random() < Math.min(0.06, f.heat / 240)) sfx.crackle();
+    if (Math.random() < Math.min(0.075, (f.heat + 0.5) / 220)) sfx.crackle();
     if (ev === "won") win();
-    else if (ev === "dead") enter("shave", "died");
-  } else {
-    sfx.blow(0);
+    else if (ev === "dead" || ev === "blown") enter("shave", ev === "blown" ? "blown" : "died");
   }
   if (stockSticks && f.phase === "build") { const st = stock(f, dt); if (st) addItem("stick", slotFor(), 0, st); }
   for (const it of items) if (it.onFire && !f.sticks.includes(it.st)) it.gone ??= performance.now() / 1000;
@@ -505,7 +598,15 @@ function phaseTip() {
     case "shave": return !b ? "Set the magnesium block on the nest" : f.shavings < SHAVE_MIN ? "Scrape the machete across the magnesium" : "More shavings, easier spark — flip when ready";
     case "spark": return "Drag the machete down the flint: firm, not frantic";
     case "blow": return motionSeen ? (airNow > AIR_WILD && f.glow < EMBER_FRAGILE ? "Easy! Too hard blows it out" : "Fan the phone gently at the ember") : "Hold Blow (or Space) to nurse the ember";
-    case "build": return f.smother ? "Smothering! Stack thin twigs first" : f.heat > ROPE_H * 0.7 ? "Keep feeding it — burn through the rope!" : "Stack thin wood first, then thicker logs";
+    case "build":
+      if (f.overFan) return "Easy! Too fast blows out a small fire";
+      if (f.smother) return f.heat < SMALL_END ? "Smothering! Fan gently & add thin sticks" : "Smothering! Add thinner wood first";
+      if (f.heat < HEAT0 * 0.9) return motionSeen ? "Fire's fading — fan gently & add twigs" : "Fire's fading — hold Blow & add twigs";
+      if (f.heat >= ROPE_H) return "Hold it there — burning through the rope!";
+      if (f.heat >= NEED[4]) return "Big fire! Stack the thickest logs for the rope";
+      if (f.heat >= NEED[3]) return "Getting hot — step up to thicker branches";
+      if (f.heat >= NEED[2]) return "Climb the ladder — add finger-thick sticks";
+      return motionSeen ? "Start with twigs — fan gently to help it grow" : "Start with twigs — hold Blow to fan small fire";
     default: return "The rope burned through!";
   }
 }
@@ -766,9 +867,11 @@ function drawFire(t) {
   if (f.phase === "build" || f.phase === "won") {
     const stackLift = Math.min(28 * U, active.length * 4 * U);
     const h = Math.min(1.25, f.heat / ROPE_H) * reach + (f.phase === "won" ? 30 * U * Math.max(0, 1 - (t - burst) / 1.5) : 0);
-    flame(n.x, n.y - 2 * U - stackLift * 0.25, h, (38 + 68 * Math.min(1, f.heat / 8)) * U, t);
-    if (Math.random() < Math.min(0.65, f.heat / 18)) particles.push({ k: "ember", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - h * 0.55, vx: (Math.random() - 0.5) * 32, vy: -62 - 62 * Math.random(), t: 0 });
-    if (f.smother && Math.random() < 0.42) particles.push({ k: "smoke", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - 12 * U - stackLift * 0.4, vx: (Math.random() - 0.5) * 12, vy: -30 - 20 * Math.random(), t: 0, thick: true });
+    const fanTilt = f.overFan ? Math.sin(t * 48) * 10 * U : 0;
+    flame(n.x + fanTilt, n.y - 2 * U - stackLift * 0.25, h, (36 + 72 * Math.min(1, f.heat / 12)) * U, t);
+    const fanEmber = f.heat < SMALL_END ? air01(airNow) * 0.28 : 0;
+    if (Math.random() < Math.min(0.7, f.heat / 22 + fanEmber)) particles.push({ k: "ember", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - h * 0.55, vx: (Math.random() - 0.5) * (f.overFan ? 90 : 32), vy: -62 - 62 * Math.random(), t: 0 });
+    if (f.smother && Math.random() < 0.48) particles.push({ k: "smoke", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - 12 * U - stackLift * 0.4, vx: (Math.random() - 0.5) * 12, vy: -30 - 20 * Math.random(), t: 0, thick: true });
   }
   // Front teepee sticks frame the base of the flame
   for (const it of active) if (!it.onFire.back) drawStick(it.st, n.x + it.onFire.dx, n.y + it.onFire.dy, it.onFire.ang, 0.95, it.st.lit);
@@ -905,7 +1008,7 @@ function drawMeter() { // one bar between your fire station and the small table
     if (v != null) { const px = x + pos(Math.max(1, v)); ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, y - h / 2 - 1); ctx.lineTo(px - 6 * U, y - h / 2 - 9 * U); ctx.lineTo(px + 6 * U, y - h / 2 - 9 * U); ctx.closePath(); ctx.fill(); ctx.stroke(); }
     return;
   }
-  const col = f.phase === "shave" ? "#e8e6df" : f.phase === "blow" ? "#ff9a3a" : f.smother ? "#8a8278" : "#f4a43a";
+  const col = f.phase === "shave" ? "#e8e6df" : f.phase === "blow" ? "#ff9a3a" : f.overFan ? "#e04832" : f.smother ? "#8a8278" : "#f4a43a";
   if (fill > 0.01) { ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(x + 2, y - h / 2 + 2, Math.max(h - 4, (w - 4) * fill), h - 4, (h - 4) / 2); ctx.fill(); }
   if (mark != null) { ctx.fillStyle = "#fffbe6"; ctx.fillRect(x + w * mark - 1, y - h / 2 - 3, 2, h + 6); }
   if (f.phase === "build" || f.phase === "won") { ctx.font = `600 ${10 * U}px Futura, sans-serif`; ctx.textAlign = "right"; ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.strokeText("ROPE", x + w - 4 * U, y - h - 2 * U); ctx.fillText("ROPE", x + w - 4 * U, y - h - 2 * U); }
@@ -943,9 +1046,15 @@ function frame(now) {
   if (phase === "play") {
     hud();
     const t = phaseTip(); if (t !== tip) $("tip").textContent = tip = t;
-    const showBlow = !motionSeen && (f.phase === "blow" || f.phase === "build");
+    const showBlow = !motionSeen && (f.phase === "blow" || (f.phase === "build" && f.heat < SMALL_END));
     show("blow", showBlow);
     $("blow").classList.toggle("corner", f.phase === "build");
+    const blowLvl = f.phase === "blow" ? air01(airNow) : f.phase === "build" ? air01(airNow) * smallness(f.heat) * 0.8 : 0;
+    const wild = (f.phase === "blow" && airNow > AIR_WILD && f.glow < EMBER_FRAGILE) || (f.phase === "build" && f.overFan);
+    const fireLvl = f.phase === "build" ? Math.min(1, f.heat / ROPE_H) : f.phase === "blow" ? f.glow * 0.18 : 0;
+    sfx.ambient(blowLvl, wild, fireLvl);
+  } else if (phase === "intro") {
+    sfx.ambient(0, false, 0);
   }
   draw();
   requestAnimationFrame(frame);
@@ -953,10 +1062,12 @@ function frame(now) {
 
 // ---- start: iOS asks for motion access on a tap; without it, the Blow button stands in ----
 async function wake() { try { await navigator.wakeLock?.request("screen"); } catch {} }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && phase !== "intro") wake(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && phase !== "intro") { wake(); sfx.unlock(); } });
+addEventListener("touchend", () => sfx.unlock(), { passive: true });
 $("go").onclick = async () => {
   sfx.unlock();
   try { await window.DeviceMotionEvent?.requestPermission?.(); } catch {}
+  sfx.unlock(); // iOS permission modal can interrupt AudioContext; resume once dismissed
   screen.orientation?.lock?.("portrait").catch(() => {});
   wake(); show("intro", false); show("tip", true); restart();
 };
@@ -970,7 +1081,7 @@ $("sound").onclick = () => {
   $("sound").setAttribute("aria-pressed", String(!m));
 };
 if (DEBUG) window.__fm = { // tests and screenshots: the state, and shortcuts into any step
-  state: () => ({ phase, fire: f.phase, t: f.t, shavings: f.shavings, glow: f.glow, heat: f.heat, rope: f.rope, outs: f.outs, sticks: f.sticks.length, tray: f.tray.length, smother: f.smother, tip, held: !!held, items: items.filter((it) => it.gone == null).map((it) => ({ kind: it.kind, x: it.x, y: it.y, placed: it.placed, onFire: !!it.onFire })) }),
+  state: () => ({ phase, fire: f.phase, t: f.t, shavings: f.shavings, glow: f.glow, heat: f.heat, rope: f.rope, outs: f.outs, sticks: f.sticks.length, tray: f.tray.length, smother: f.smother, overFan: f.overFan, tip, held: !!held, items: items.filter((it) => it.gone == null).map((it) => ({ kind: it.kind, x: it.x, y: it.y, placed: it.placed, onFire: !!it.onFire })) }),
   layout: () => L, air: (v) => { fakeAir = v; }, set: (o) => Object.assign(f, o), enter: (p) => { f.phase = p; if (p === "blow" && !f.glow) f.glow = EMBER0; if (p === "build" && !f.heat) f.heat = HEAT0; enter(p); },
   feed: (d) => { const st = f.tray.find((s) => s.d === d) ?? f.tray[0]; const it = items.find((o) => o.st === st); if (!st || !it) return false; addStick(f, st); it.onFire = placeOnTeepee(st); return true; },
 };
