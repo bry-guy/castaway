@@ -15,10 +15,10 @@ const SHAVE_VMAX = 5;          // block lengths/s counted at most: frantic scrap
 const SHAVE_MIN = 0.2;         // the pile you need before you can flip to flint
 // Striking: the machete's speed down the flint edge, in flint lengths/s.
 const V_SLOW = 2.5, V_FAST = 7; // the band that throws sparks
-const SPARKS = 16;             // sparks per flint length struck in the band (fewer above it, by (V_FAST/v)²)
+const SPARKS = 16;             // baseline sparks per flint length (scales up toward the middle of the band)
 const LAND = 0.85;             // the share of them landing in the nest in the band (less above it, by (V_FAST/v)³)
-const BAND_EDGE = 0.3;         // a spark's quality is 1 in the band's middle, 1 − BAND_EDGE at its edges and above
-const SPARK_CATCH = 0.035, SHAVE_EXP = 1.5; // a landed spark catches with SPARK_CATCH · shavings^SHAVE_EXP · quality
+const BAND_EDGE = 0.68;        // sweet-spot reward: quality is 1 in the band's middle, 1 − BAND_EDGE at its edges and above
+const SPARK_CATCH = 0.048, SHAVE_EXP = 1.5; // a landed spark catches with SPARK_CATCH · shavings^SHAVE_EXP · quality
 // Blowing. Fanning strength is the mean peak (m/s²) of the phone's back-and-forth acceleration along the screen
 // normal over the last FAN_WINDOW s, once there are FAN_HALVES half-swings in it (a single jerk is two or three):
 // high-passed over FAN_HP s, ignoring wiggles under FAN_NOISE.
@@ -29,6 +29,7 @@ const EMBER0 = 0.12;           // a caught spark's ember (a flame at 1)
 const EMBER_GROW = 0.10;       // per second at full air
 const EMBER_DECAY = 0.025;     // per second with no air
 const EMBER_FRAGILE = 0.35, OVER_KILL = 1.2; // under FRAGILE, over-fanning takes OVER_KILL per s per AIR_WILD over it
+const HESSIAN_MAX = 3, HESSIAN_GLOW = 0.08, HESSIAN_GROW = 0.35, HESSIAN_TINDER = 0.35; // extra hessian bundles during Blow
 // Building. Heat is the fire's size: the flame reaches the rope at ROPE_H. Each thickness d (1 twig, 2 finger,
 // 3 branch, 4 big log) has an ignition threshold NEED[d], a flame-height ceiling CAP_H[d], power POW[d], warm-up
 // time WARM_S[d], and burn duration LIFE[d]. Small wood alone caps well below ROPE_H, so you must genuinely ladder
@@ -61,11 +62,11 @@ const smallness = (h) => { const u = Math.max(0, Math.min(1, 1 - (h - SMALL_FULL
 const capFactor = (h, cap) => Math.max(0, Math.min(1, (cap - h) / (cap * 0.38)));
 // phase: shave, spark, blow, build, won.
 function newFire(seed) {
-  return { phase: "shave", t: 0, shavings: 0, glow: 0, heat: 0, tinder: 1, rope: 0, sticks: [], tray: [],
+  return { phase: "shave", t: 0, shavings: 0, glow: 0, hessian: 0, heat: 0, tinder: 1, rope: 0, sticks: [], tray: [],
     stockT: 0, filled: false, bag: [], outs: 0, smother: false, overFan: false, rnd: mulberry32(seed >>> 0) };
 }
 function resetToShave(f) {
-  f.phase = "shave"; f.shavings = 0; f.glow = 0; f.heat = 0; f.tinder = 1; f.rope = 0;
+  f.phase = "shave"; f.shavings = 0; f.glow = 0; f.hessian = 0; f.heat = 0; f.tinder = 1; f.rope = 0;
   f.sticks = []; f.tray = []; f.bag = []; f.filled = false; f.stockT = 0; f.smother = false; f.overFan = false; f.outs++;
 }
 function shave(f, lens, dt) { // lens: block lengths scraped over dt s
@@ -73,28 +74,41 @@ function shave(f, lens, dt) { // lens: block lengths scraped over dt s
   f.shavings = Math.min(1, f.shavings + add);
   return add;
 }
-// A stroke at v flint lengths/s: its verdict, sparks per length, share landing in the nest, their quality.
+// A stroke at v flint lengths/s: its verdict, sparks per length, share landing in the nest, quality, and center accuracy (0..1).
 function strike(v) {
-  if (!(v >= V_SLOW)) return { verdict: "slow", perLen: 0, land: 0, q: 0 };
+  if (!(v >= V_SLOW)) return { verdict: "slow", perLen: 0, land: 0, q: 0, center: 0 };
   if (v <= V_FAST) {
     const m = Math.log(v / V_SLOW) / Math.log(V_FAST / V_SLOW); // 0..1 across the band
-    return { verdict: "good", perLen: SPARKS, land: LAND, q: 1 - BAND_EDGE * Math.abs(2 * m - 1) };
+    const center = 1 - Math.abs(2 * m - 1); // 1 at the sweet-spot middle, 0 at the band edges
+    return { verdict: "good", perLen: SPARKS * (0.65 + 0.55 * center), land: LAND, q: (1 - BAND_EDGE) + BAND_EDGE * center * center, center };
   }
   const k = V_FAST / v;
-  return { verdict: "fast", perLen: SPARKS * k * k, land: LAND * k * k * k, q: 1 - BAND_EDGE };
+  return { verdict: "fast", perLen: SPARKS * 0.65 * k * k, land: LAND * k * k * k, q: 1 - BAND_EDGE, center: 0 };
 }
 const catchChance = (S, q) => Math.min(1, SPARK_CATCH * S ** SHAVE_EXP * q);
 function spark(f, q, roll) { // a spark of quality q lands on the tinder; roll: a uniform random number
   if (f.phase !== "spark" || roll >= catchChance(f.shavings, q)) return false;
-  f.phase = "blow"; f.glow = EMBER0;
+  f.phase = "blow"; f.glow = EMBER0; f.hessian = 0;
+  return true;
+}
+function addHessian(f) { // extra fibrous hessian dropped on the ember during Blow to help it catch & grow
+  if (f.phase !== "blow" || f.hessian >= HESSIAN_MAX) return false;
+  f.hessian++;
+  f.glow = Math.min(0.95, f.glow + HESSIAN_GLOW);
   return true;
 }
 function blowStep(f, air, dt) { // → "flame", "blown" (over-fanned out), "died" (no air) or null
   const over = Math.max(0, air - AIR_WILD) / AIR_WILD, a = air01(air);
-  let d = a > 0 ? EMBER_GROW * a : -EMBER_DECAY;
+  const boost = 1 + HESSIAN_GROW * f.hessian;
+  let d = a > 0 ? EMBER_GROW * boost * a : -EMBER_DECAY / (1 + 0.25 * f.hessian);
   if (over > 0 && f.glow < EMBER_FRAGILE) d -= OVER_KILL * over;
   f.glow += d * dt;
-  if (f.glow >= 1) { f.phase = "build"; f.glow = 1; f.heat = HEAT0; f.tinder = Math.max(f.tinder, TINDER_RELIGHT); return "flame"; }
+  if (f.glow >= 1) {
+    f.phase = "build"; f.glow = 1;
+    f.heat = HEAT0 + 0.28 * f.hessian;
+    f.tinder = Math.max(f.tinder, TINDER_RELIGHT + HESSIAN_TINDER * f.hessian);
+    return "flame";
+  }
   if (f.glow <= 0) { resetToShave(f); return over > 0 ? "blown" : "died"; }
   return null;
 }
@@ -282,12 +296,16 @@ const sfx = (() => {
     },
     snap() { tone(0.055, "triangle", 410, 145, 0.24, 0, 0.002); noise(0.038, "bandpass", 1100, 650, 1.4, 0.20); },
     flip() { tone(0.05, "triangle", 340, 560, 0.20, 0, 0.003); noise(0.025, "bandpass", 1450, 950, 1.5, 0.12); },
-    scrape() { // crisp light metallic "tink tink tink" chipping magnesium
-      const t = performance.now(); if (t - lastScrape < 105) return; lastScrape = t;
-      const f = 2850 + Math.random() * 550;
-      tone(0.042, "sine", f, f * 0.985, 0.22, 0, 0.0015);
-      tone(0.026, "triangle", f * 2.16, f * 2.1, 0.09, 0, 0.001);
-      noise(0.012, "highpass", 4200, 3200, 1.0, 0.09, false, 0, 0.002);
+    scrape() { // subtle warmer metallic "tink tink tink" chipping magnesium
+      const t = performance.now(); if (t - lastScrape < 110) return; lastScrape = t;
+      const f = 1550 + Math.random() * 380;
+      tone(0.038, "sine", f, f * 0.985, 0.12, 0, 0.0015);
+      tone(0.022, "triangle", f * 1.92, f * 1.88, 0.045, 0, 0.001);
+      noise(0.011, "bandpass", 2500, 1800, 1.3, 0.045, false, 0, 0.002);
+    },
+    rustle() { // soft dry fibrous hessian tuft dropped onto the ember
+      noise(0.11, "bandpass", 1500, 900, 1.1, 0.14, true, 0, 0.014);
+      noise(0.07, "highpass", 2600, 2000, 1.0, 0.05, false, 0.015, 0.01);
     },
     spark(verdict) { // sweeping steel-on-flint "shhhiink"
       const t = performance.now(); if (t - lastSpark < 110) return; lastSpark = t;
@@ -413,9 +431,9 @@ function resize() {
 addEventListener("resize", () => resize());
 
 // ---- items: strictly phased tools and wood on the small table ----
-// kind: block (magnesium), flint (flipped block, flint spine up), machete, stick.
+// kind: block (magnesium), flint (flipped block, flint spine up), machete, hessian (tinder tuft), stick.
 let items = [];
-const SIZES = { block: [112, 28], flint: [148, 22], machete: [126, 22] };
+const SIZES = { block: [112, 28], flint: [148, 22], machete: [126, 22], hessian: [78, 36] };
 const THICK = [0, 4.5, 8.5, 14, 21];
 const STICK_SLOTS = [[0.28, 0.30], [0.72, 0.30], [0.22, 0.69], [0.51, 0.69], [0.79, 0.69]];
 function size(it) { return it.kind === "stick" ? [it.st.l * 116 * U, THICK[it.st.d] * U] : SIZES[it.kind].map((v) => v * U); }
@@ -431,6 +449,8 @@ function home(it) {
     it.hx = W * fx; it.hy = t.top + t.h * fy;
   } else if (it.kind === "block") {
     it.hx = W * 0.29; it.hy = t.top + t.h * 0.50;
+  } else if (it.kind === "hessian") {
+    it.hx = W * 0.74; it.hy = t.top + t.h * 0.50;
   } else { // machete: right side during shave, centered during spark
     it.hx = f.phase === "spark" ? W * 0.50 : W * 0.72; it.hy = t.top + t.h * 0.50;
   }
@@ -482,23 +502,24 @@ function restart() {
 function enter(p, why) {
   show("next", false); msg = null; held = null; endStroke();
   if (p === "shave") {
-    retire(["block", "flint", "machete", "stick"]); stockSticks = false; lastSpeed = null;
+    retire(["block", "flint", "machete", "hessian", "stick"]); stockSticks = false; lastSpeed = null;
     addItem("block", 0, 0.12); addItem("machete", 1, 0.24);
-    if (why) { sfx.out(); pop(why === "blown" ? "Blew it out! Start over" : "Fire's out! Start over"); }
+    if (why) { sfx.out(); pop(why === "blown" ? "Blew it out!" : "Fire's out!"); }
   }
   if (p === "spark") {
-    retire(["block", "machete", "stick"]); stockSticks = false; lastSpeed = null;
+    retire(["block", "machete", "hessian", "stick"]); stockSticks = false; lastSpeed = null;
     addItem("flint", 0, 0.05, null, true); // magnesium block flips right onto its flint spine in the nest
     addItem("machete", 1, 0.18);
     sfx.flip();
     say("Flint side up!", "#fffbe6", L.nest.x, L.nest.y - 86 * U);
   }
   if (p === "blow") {
-    retire(["flint", "machete", "stick"]); stockSticks = false;
+    retire(["flint", "machete", "hessian", "stick"]); stockSticks = false;
+    addItem("hessian", 0, 0.24);
     sfx.catch(); pop("It caught!"); navigator.vibrate?.(30);
   }
   if (p === "build") {
-    retire(["flint", "machete"]); stockSticks = true;
+    retire(["flint", "machete", "hessian"]); stockSticks = true;
     sfx.flame(); pop("Flame!"); navigator.vibrate?.([20, 40, 20]);
     for (const st of f.tray) addItem("stick", slotFor(), 0, st);
   }
@@ -537,12 +558,20 @@ function letGo(e) {
   const it = held.it; held = null; it.held = false; it.ang = 0; shaveAcc = 0; endStroke();
   if (it.kind === "block" && f.phase === "shave" && Math.hypot(it.x - L.block.x, it.y - L.block.y) < 105 * U) {
     it.placed = true; sfx.snap(); navigator.vibrate?.(10);
+  } else if (it.kind === "hessian" && f.phase === "blow" && Math.abs(it.x - L.nest.x) < L.pit.rx * 1.1 && it.y < L.meterY && it.y > L.ropeY) {
+    if (addHessian(f)) {
+      it.gone = performance.now() / 1000; sfx.rustle(); navigator.vibrate?.(8);
+      say("+ Hessian!", "#ffd98a");
+      for (let i = 0; i < 8; i++) particles.push({ k: "ember", x: L.nest.x + (Math.random() - 0.5) * 34 * U, y: L.nest.y - 6 * U, vx: (Math.random() - 0.5) * 35, vy: -28 - 30 * Math.random(), t: 0.35 });
+      if (f.hessian < HESSIAN_MAX) addItem("hessian", 0, 0.45);
+      return;
+    }
   } else if (it.kind === "stick" && f.phase === "build" && Math.abs(it.x - L.nest.x) < L.pit.rx * 1.1 && it.y < L.meterY && it.y > L.ropeY) {
     const nd = need(it.st.d), tooBig = f.heat < nd;
     addStick(f, it.st); it.onFire = placeOnTeepee(it.st);
     if (tooBig) {
       sfx.hiss(); navigator.vibrate?.([15, 25, 15]);
-      say((nd - f.heat) / nd > 0.6 ? "Way too big! Smothering!" : f.heat < SMALL_END ? "Too thick! Fan & add thinner wood" : "Too thick! Add thinner wood first", (nd - f.heat) / nd > 0.6 ? "#ff9b7a" : "#ffd27a");
+      say("Too big!", (nd - f.heat) / nd > 0.6 ? "#ff9b7a" : "#ffd27a");
     } else {
       sfx.snap(); navigator.vibrate?.(10);
     }
@@ -604,9 +633,9 @@ function endStroke() {
   if (!stroke) return;
   const s = stroke; stroke = null; sparkAcc = 0;
   if (s.len < 0.2) return;
-  const v = s.vsum / s.len, k = strike(v).verdict;
+  const v = s.vsum / s.len, sk = strike(v), k = sk.verdict;
   lastSpeed = v;
-  say(k === "slow" ? "Too slow" : k === "fast" ? "Too fast" : "Good!", k === "good" ? "#9be08a" : "#ffb38a", L.flint.top.x + 12 * U, L.flint.top.y + 30 * U);
+  say(k === "slow" ? "Too slow!" : k === "fast" ? "Too fast!" : sk.center >= 0.6 ? "Sweet spot!" : "Good!", k === "good" ? "#9be08a" : "#ffb38a", L.flint.top.x + 12 * U, L.flint.top.y + 30 * U);
 }
 function throwSpark(x, y, ux, uy, land, q, v) { // landers arc into the shavings; the rest spray wide and die
   const T = 0.18 + 0.12 * Math.random(), g = 900;
@@ -661,18 +690,20 @@ function step(dt) {
 function phaseTip() {
   const b = items.some((o) => o.kind === "block" && o.placed && o.gone == null);
   switch (f.phase) {
-    case "shave": return !b ? "Set the magnesium block on the nest" : f.shavings < SHAVE_MIN ? "Scrape the machete across the magnesium" : "More shavings, easier spark — flip when ready";
-    case "spark": return "Drag the machete down the flint: firm, not frantic";
-    case "blow": return motionSeen ? (airNow > AIR_WILD && f.glow < EMBER_FRAGILE ? "Easy! Too hard blows it out" : "Fan the phone gently at the ember") : "Hold Blow (or Space) to nurse the ember";
+    case "shave": return !b ? "Set magnesium on the nest" : f.shavings < SHAVE_MIN ? "Scrape magnesium with machete" : "Flip to flint when ready";
+    case "spark": return "Drag down the flint — aim for the middle";
+    case "blow": return motionSeen
+      ? (airNow > AIR_WILD && f.glow < EMBER_FRAGILE ? "Too fast!" : f.hessian < HESSIAN_MAX ? "Fan gently — add hessian to help it catch" : "Fan gently at the ember")
+      : (f.hessian < HESSIAN_MAX ? "Hold Blow — add hessian to help it catch" : "Hold Blow to nurse the ember");
     case "build":
-      if (f.overFan) return "Easy! Too fast blows out a small fire";
-      if (f.smother) return f.heat < SMALL_END ? "Smothering! Fan gently & add thin sticks" : "Smothering! Add thinner wood first";
-      if (f.heat < HEAT0 * 0.9) return motionSeen ? "Fire's fading — fan gently & add twigs" : "Fire's fading — hold Blow & add twigs";
-      if (f.heat >= ROPE_H) return "Hold it there — burning through the rope!";
-      if (f.heat >= NEED[4]) return "Big fire! Stack the thickest logs for the rope";
-      if (f.heat >= NEED[3]) return "Getting hot — step up to thicker branches";
-      if (f.heat >= NEED[2]) return "Climb the ladder — add finger-thick sticks";
-      return motionSeen ? "Start with twigs — fan gently to help it grow" : "Start with twigs — hold Blow to fan small fire";
+      if (f.overFan) return "Too fast!";
+      if (f.smother) return f.heat < SMALL_END ? "Too big — add twigs & fan" : "Too big — add thinner wood";
+      if (f.heat < HEAT0 * 0.9) return motionSeen ? "Fading — add twigs & fan" : "Fading — add twigs & blow";
+      if (f.heat >= ROPE_H) return "Hold it — burning the rope!";
+      if (f.heat >= NEED[4]) return "Add thick logs!";
+      if (f.heat >= NEED[3]) return "Add thicker branches";
+      if (f.heat >= NEED[2]) return "Add finger-thick sticks";
+      return motionSeen ? "Start with twigs — fan gently" : "Start with twigs";
     default: return "The rope burned through!";
   }
 }
@@ -880,10 +911,11 @@ function drawPostsAndRope(t) { // lashed Survivor bamboo/timber uprights, taut r
   }
 }
 function drawNest() {
-  const n = L.nest;
-  ctx.fillStyle = "#6d4b28"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(n.x, n.y, n.rx, n.ry, 0, 0, 7); ctx.fill(); ctx.stroke();
+  const n = L.nest, extra = f.hessian || 0;
+  const rx = n.rx * (1 + extra * 0.06), ry = n.ry * (1 + extra * 0.08);
+  ctx.fillStyle = "#6d4b28"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(n.x, n.y, rx, ry, 0, 0, 7); ctx.fill(); ctx.stroke();
   ctx.strokeStyle = "rgba(195,148,88,.72)"; ctx.lineWidth = 1.2;
-  for (let i = 0; i < 26; i++) { const a = i * 2.4, r = (0.3 + ((i * 37) % 10) / 14) * n.rx; ctx.beginPath(); ctx.moveTo(n.x + Math.cos(a) * r * 0.4, n.y + Math.sin(a) * r * 0.25); ctx.quadraticCurveTo(n.x + Math.cos(a + 0.6) * r, n.y + Math.sin(a + 0.6) * r * 0.3 - 4 * U, n.x + Math.cos(a + 1) * r, n.y + Math.sin(a + 1) * r * 0.28); ctx.stroke(); }
+  for (let i = 0; i < 26 + extra * 10; i++) { const a = i * 2.4, r = (0.3 + ((i * 37) % 10) / 14) * rx; ctx.beginPath(); ctx.moveTo(n.x + Math.cos(a) * r * 0.4, n.y + Math.sin(a) * r * 0.25); ctx.quadraticCurveTo(n.x + Math.cos(a + 0.6) * r, n.y + Math.sin(a + 0.6) * r * 0.3 - (4 + extra * 2) * U, n.x + Math.cos(a + 1) * r, n.y + Math.sin(a + 1) * r * 0.28); ctx.stroke(); }
   ctx.fillStyle = "#3c2612"; ctx.beginPath(); ctx.ellipse(n.x, n.y - 1 * U, n.rx * 0.45, n.ry * 0.45, 0, 0, 7); ctx.fill();
   const k = Math.round(f.shavings * 90);
   for (let i = 0; i < k; i++) {
@@ -987,19 +1019,19 @@ function drawTable() { // compact perspective wooden table directly in front of 
   // Front wooden edge/lip
   ctx.fillStyle = "#3f2816"; ctx.strokeStyle = INK; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.roundRect(6 * U, t.bot - lip, W - 12 * U, lip, [0, 0, 6 * U, 6 * U]); ctx.fill(); ctx.stroke();
-  if (f.phase === "blow" && motionSeen) drawFanIcon(W * 0.5, t.top + (t.h - lip) * 0.5, performance.now() / 1000);
+  if (f.phase === "blow" && motionSeen) drawFanIcon(W * 0.32, t.top + (t.h - lip) * 0.5, performance.now() / 1000);
 }
 function drawFanIcon(x, y, t) { // compact rocking phone cue on the small table during Blow
   const a = Math.sin(t * 6) * 0.35, k = air01(airNow);
-  ctx.save(); ctx.translate(x - 42 * U, y);
+  ctx.save(); ctx.translate(x - 36 * U, y);
   ctx.strokeStyle = "#fff3d1"; ctx.lineWidth = 1.8;
   for (let i = 0; i < 3; i++) { ctx.globalAlpha = 0.28 + 0.7 * k; ctx.beginPath(); ctx.arc(0, -24 * U, (9 + i * 6) * U, -2.2, -0.9); ctx.stroke(); }
   ctx.globalAlpha = 1; ctx.scale(1, Math.cos(a));
   ctx.fillStyle = "#ece6d6"; ctx.strokeStyle = INK; ctx.beginPath(); ctx.roundRect(-13 * U, -20 * U, 26 * U, 40 * U, 5 * U); ctx.fill(); ctx.stroke();
   ctx.fillStyle = "#2f6b3a"; ctx.fillRect(-9 * U, -15 * U, 18 * U, 30 * U);
   ctx.restore();
-  ctx.font = `700 ${13 * U}px Futura, sans-serif`; ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-  ctx.strokeText("FAN PHONE GENTLY", x - 14 * U, y); ctx.fillText("FAN PHONE GENTLY", x - 14 * U, y);
+  ctx.font = `700 ${12 * U}px Futura, sans-serif`; ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.strokeText("FAN GENTLY", x - 12 * U, y); ctx.fillText("FAN GENTLY", x - 12 * U, y);
 }
 function drawItem(it, now) {
   const age = now - it.born, out = it.gone != null ? 1 - clamp((now - it.gone) / 0.25, 0, 1) : 1, sc = ease(age / 0.32) * out;
@@ -1037,6 +1069,24 @@ function drawItem(it, now) {
     ctx.lineTo(-w / 2 + w * 0.34, h * 0.36);
     ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-w / 2 + w * 0.38, -h * 0.22); ctx.lineTo(w / 2 - 14 * U, -h * 0.32); ctx.stroke();
+  } else if (it.kind === "hessian") { // frayed golden-tan hessian / burlap tinder tuft
+    ctx.fillStyle = "rgba(0,0,0,.32)"; ctx.beginPath(); ctx.ellipse(0, h * 0.42, w * 0.46, 5 * U, 0, 0, 7); ctx.fill();
+    ctx.shadowColor = "transparent";
+    // Loose frayed golden-straw fibers radiating out
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, rx = w * (0.44 + (i % 3) * 0.06), ry = h * (0.42 + ((i + 1) % 3) * 0.08);
+      ctx.strokeStyle = i % 2 ? "#d6b070" : "#b38748"; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(Math.cos(a) * w * 0.14, Math.sin(a) * h * 0.14); ctx.lineTo(Math.cos(a) * rx, Math.sin(a) * ry); ctx.stroke();
+    }
+    // Woven hessian core tuft
+    ctx.fillStyle = "#c49a5c"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(0, 0, w * 0.34, h * 0.36, -0.08, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(75,48,20,.45)"; ctx.lineWidth = 1;
+    for (let dx = -16; dx <= 16; dx += 6) { ctx.beginPath(); ctx.moveTo(dx * U, -h * 0.26); ctx.lineTo(dx * U, h * 0.26); ctx.stroke(); }
+    for (let dy = -8; dy <= 8; dy += 5) { ctx.beginPath(); ctx.moveTo(-w * 0.26, dy * U); ctx.lineTo(w * 0.26, dy * U); ctx.stroke(); }
+    ctx.font = `700 ${9 * U}px Futura, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 2.6;
+    ctx.strokeText("HESSIAN", 0, h * 0.62); ctx.fillText("HESSIAN", 0, h * 0.62);
   } else drawStick(it.st, 0, 0, 0, 1, false);
   ctx.restore();
 }
@@ -1065,11 +1115,14 @@ function drawMeter() { // one bar between your fire station and the small table
   ctx.fillStyle = "rgba(18,13,9,.72)"; ctx.strokeStyle = "#5c4a38"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.roundRect(x, y - h / 2, w, h, h / 2); ctx.fill(); ctx.stroke();
   if (f.phase === "spark") {
     const pos = (v) => clamp(Math.log(v / 1) / Math.log(15), 0, 1) * w;
-    ctx.fillStyle = "#7a7268"; ctx.fillRect(x + 2, y - h / 2 + 2, pos(V_SLOW) - 2, h - 4);
-    ctx.fillStyle = "#4f9a4a"; ctx.fillRect(x + pos(V_SLOW), y - h / 2 + 2, pos(V_FAST) - pos(V_SLOW), h - 4);
-    ctx.fillStyle = "#c8372d"; ctx.fillRect(x + pos(V_FAST), y - h / 2 + 2, w - pos(V_FAST) - 2, h - 4);
+    const pSlow = pos(V_SLOW), pFast = pos(V_FAST), pMid = (pSlow + pFast) / 2;
+    ctx.fillStyle = "#7a7268"; ctx.fillRect(x + 2, y - h / 2 + 2, pSlow - 2, h - 4);
+    ctx.fillStyle = "#488c43"; ctx.fillRect(x + pSlow, y - h / 2 + 2, pFast - pSlow, h - 4);
+    ctx.fillStyle = "#6ec85e"; ctx.fillRect(x + pMid - (pFast - pSlow) * 0.22, y - h / 2 + 2, (pFast - pSlow) * 0.44, h - 4);
+    ctx.fillStyle = "#c8372d"; ctx.fillRect(x + pFast, y - h / 2 + 2, w - pFast - 2, h - 4);
+    ctx.fillStyle = "rgba(255,251,230,.85)"; ctx.fillRect(x + pMid - 1, y - h / 2, 2, h);
     ctx.font = `600 ${9 * U}px Futura, sans-serif`; ctx.textAlign = "center"; ctx.fillStyle = "#fffbe6";
-    ctx.fillText("SLOW", x + pos(V_SLOW) / 2, y + 1); ctx.fillText("GOOD", x + (pos(V_SLOW) + pos(V_FAST)) / 2, y + 1); ctx.fillText("FAST", x + (pos(V_FAST) + w) / 2, y + 1);
+    ctx.fillText("SLOW", x + pSlow / 2, y + 1); ctx.fillText("GOOD", x + pMid, y + 1); ctx.fillText("FAST", x + (pFast + w) / 2, y + 1);
     const v = stroke ? held.v : lastSpeed;
     if (v != null) { const px = x + pos(Math.max(1, v)); ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, y - h / 2 - 1); ctx.lineTo(px - 6 * U, y - h / 2 - 9 * U); ctx.lineTo(px + 6 * U, y - h / 2 - 9 * U); ctx.closePath(); ctx.fill(); ctx.stroke(); }
     return;
@@ -1147,7 +1200,7 @@ $("sound").onclick = () => {
   $("sound").setAttribute("aria-pressed", String(!m));
 };
 if (DEBUG) window.__fm = { // tests and screenshots: the state, and shortcuts into any step
-  state: () => ({ phase, fire: f.phase, t: f.t, shavings: f.shavings, glow: f.glow, heat: f.heat, rope: f.rope, outs: f.outs, sticks: f.sticks.length, tray: f.tray.length, smother: f.smother, overFan: f.overFan, tip, held: !!held, items: items.filter((it) => it.gone == null).map((it) => ({ kind: it.kind, x: it.x, y: it.y, placed: it.placed, onFire: !!it.onFire })) }),
+  state: () => ({ phase, fire: f.phase, t: f.t, shavings: f.shavings, glow: f.glow, hessian: f.hessian, heat: f.heat, rope: f.rope, outs: f.outs, sticks: f.sticks.length, tray: f.tray.length, smother: f.smother, overFan: f.overFan, tip, held: !!held, items: items.filter((it) => it.gone == null).map((it) => ({ kind: it.kind, x: it.x, y: it.y, placed: it.placed, onFire: !!it.onFire })) }),
   layout: () => L, air: (v) => { fakeAir = v; }, set: (o) => Object.assign(f, o), enter: (p) => { f.phase = p; if (p === "blow" && !f.glow) f.glow = EMBER0; if (p === "build" && !f.heat) f.heat = HEAT0; enter(p); },
   feed: (d) => { const st = f.tray.find((s) => s.d === d) ?? f.tray[0]; const it = items.find((o) => o.st === st); if (!st || !it) return false; addStick(f, st); it.onFire = placeOnTeepee(st); return true; },
 };
