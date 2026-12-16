@@ -1,25 +1,21 @@
 { // own block: page scripts share one global scope
-// Fire Making, first person, phone upright in portrait. You kneel at a fire pit on the beach, looking down and a
-// little forward at a kindling platform (a nest of coconut husk on a raft of little logs) with a rope strung
-// between two posts above it. Four steps, each one's tools popping into the tray at the bottom (tools left, wood
-// right), so only what you need now is there:
-// 1. Shavings: drag the magnesium block over the nest, then scrape the knife along it: shavings fall on the tinder.
-// 2. Spark: drag the ferro rod into the nest, then strike down it. Only a stroke in the right speed band throws
-//    sparks onto the tinder (too slow: nothing; too fast: a few that fly wide), each catching with a chance that
-//    grows with the shavings and the stroke.
-// 3. Blow: fan the phone toward the fire (back and forth along the screen's normal): steady fanning grows the ember
-//    to a flame, stopping lets it die back, and fanning wildly at a tiny ember blows it out.
-// 4. Build: drag sticks onto the fire. Thin ones catch fast and burn out fast; thick ones need a strong fire, or
-//    they soak up its heat and smother it. Get the flame up to the rope and hold it there until it burns through.
-// A fire that dies goes back a step: embers left, blow again; nothing left, strike again.
+// Fire Making at Tribal Council, first person, phone upright in portrait. You sit at a fire-making station with a
+// small wooden table in front of you, looking past a coconut-husk nest and overhead rope toward the Tribal Council
+// fire pit, torches, and tiki shelter. Strictly phased — finish each step to unlock the next items on the table:
+// 1. Shavings: place the magnesium block on the nest rim, then scrape the machete along it to pile shavings.
+// 2. Spark: the block flips to its dark flint spine angled into the nest; drag the machete firmly down the flint in
+//    the right speed band to shower sparks onto the shavings.
+// 3. Blow: fan the phone front-and-back along the screen normal to nurse the ember into a flame without blowing it out.
+// 4. Build: stack sticks upward into a teepee — thin twigs first, then thicker wood — to raise the flame to the rope.
+// If the ember or flame dies, you start all over at 1/4 Shavings.
 
 // Shavings: a full pile is 1.
 const SHAVE_PER_LEN = 0.015;   // pile per block length of scraping
 const SHAVE_VMAX = 5;          // block lengths/s counted at most: frantic scraping chips no faster
-const SHAVE_MIN = 0.2;         // the pile you need before you can move on to the spark
-// Striking: the striker's speed down the rod, in rod lengths/s.
+const SHAVE_MIN = 0.2;         // the pile you need before you can flip to flint
+// Striking: the machete's speed down the flint edge, in flint lengths/s.
 const V_SLOW = 2.5, V_FAST = 7; // the band that throws sparks
-const SPARKS = 16;             // sparks per rod length struck in the band (fewer above it, by (V_FAST/v)²)
+const SPARKS = 16;             // sparks per flint length struck in the band (fewer above it, by (V_FAST/v)²)
 const LAND = 0.85;             // the share of them landing in the nest in the band (less above it, by (V_FAST/v)³)
 const BAND_EDGE = 0.3;         // a spark's quality is 1 in the band's middle, 1 − BAND_EDGE at its edges and above
 const SPARK_CATCH = 0.035, SHAVE_EXP = 1.5; // a landed spark catches with SPARK_CATCH · shavings^SHAVE_EXP · quality
@@ -33,18 +29,16 @@ const EMBER0 = 0.12;           // a caught spark's ember (a flame at 1)
 const EMBER_GROW = 0.10;       // per second at full air
 const EMBER_DECAY = 0.025;     // per second with no air
 const EMBER_FRAGILE = 0.35, OVER_KILL = 1.2; // under FRAGILE, over-fanning takes OVER_KILL per s per AIR_WILD over it
-const EMBER_COALS = 0.7;       // the most a bed of coals starts the ember at
 // Building. Heat is the fire's size: the flame reaches the rope at ROPE_H. It follows what's burning, losing COOL of
 // itself per second; cold wood on the fire soaks up ABSORB · d² · l per second until it lights.
 const HEAT0 = 1.2, COOL = 0.45, ROPE_H = 16, ROPE_BURN = 3.5, HEAT_OUT = 0.25; // the rope burns through after ROPE_BURN s at ROPE_H; under HEAT_OUT it's out
-const TINDER_P = 1.5, TINDER_LIFE = 16, TINDER_RELIGHT = 0.5; // the lit nest's heat, how long it lasts, and the fresh husk a relight from coals gets
+const TINDER_P = 1.5, TINDER_LIFE = 16, TINDER_RELIGHT = 0.5; // the lit nest's heat and how long it lasts
 // Sticks: thickness d (1 twig, 2 finger, 3 wrist, 4 log) and length l (0.55–1). A stick lights once warmed through:
 // warmth rises at (heat − IGN·d)/(WARM·d) per second (falls below that heat), then it gives POW·d·l heat for
 // LIFE·d^LIFE_EXP·l s, fading over the last FADE of it.
 const IGN = 1.2, WARM = 1.4, ABSORB = 0.13, POW = 1.12, LIFE = 7.5, LIFE_EXP = 1.35, FADE = 0.3;
 const AIR_BOOST = 0.3;         // fanning a lit fire adds this share of its heat
-const COAL_K = 0.02, COAL_DECAY = 0.05, COAL_MIN = 0.15; // coals: per unit of heat burned, their decay per s, and the least you can blow back up
-const TRAY_STICKS = 5, STOCK_EVERY = 1.0, STOCK_FIRST = 0.25; // the wood tray: sticks, refill gap (s), and the first fill's gap
+const TRAY_STICKS = 5, STOCK_EVERY = 1.0, STOCK_FIRST = 0.25; // the wood table: sticks, refill gap (s), and first fill gap
 const BAG = [1, 1, 1, 2, 2, 3, 4]; // sticks come in shuffled bags of these thicknesses
 
 // <model> (pure: no page state; a self-check can evaluate this part alone)
@@ -56,15 +50,19 @@ const need = (d) => IGN * d;
 const lifeOf = (d, l) => LIFE * d ** LIFE_EXP * l;
 // phase: shave, spark, blow, build, won.
 function newFire(seed) {
-  return { phase: "shave", t: 0, shavings: 0, glow: 0, heat: 0, tinder: 1, coal: 0, rope: 0, sticks: [], tray: [],
+  return { phase: "shave", t: 0, shavings: 0, glow: 0, heat: 0, tinder: 1, rope: 0, sticks: [], tray: [],
     stockT: 0, filled: false, bag: [], outs: 0, smother: false, rnd: mulberry32(seed >>> 0) };
+}
+function resetToShave(f) {
+  f.phase = "shave"; f.shavings = 0; f.glow = 0; f.heat = 0; f.tinder = 1; f.rope = 0;
+  f.sticks = []; f.tray = []; f.bag = []; f.filled = false; f.stockT = 0; f.smother = false; f.outs++;
 }
 function shave(f, lens, dt) { // lens: block lengths scraped over dt s
   const add = SHAVE_PER_LEN * Math.min(lens, SHAVE_VMAX * dt);
   f.shavings = Math.min(1, f.shavings + add);
   return add;
 }
-// A stroke at v rod lengths/s: its verdict, sparks per rod length, the share landing in the nest, their quality.
+// A stroke at v flint lengths/s: its verdict, sparks per length, share landing in the nest, their quality.
 function strike(v) {
   if (!(v >= V_SLOW)) return { verdict: "slow", perLen: 0, land: 0, q: 0 };
   if (v <= V_FAST) {
@@ -84,12 +82,12 @@ function blowStep(f, air, dt) { // → "flame", "blown" (over-fanned out), "died
   const over = Math.max(0, air - AIR_WILD) / AIR_WILD, a = air01(air);
   let d = a > 0 ? EMBER_GROW * a : -EMBER_DECAY;
   if (over > 0 && f.glow < EMBER_FRAGILE) d -= OVER_KILL * over;
-  f.glow += d * dt; f.coal -= COAL_DECAY * f.coal * dt;
+  f.glow += d * dt;
   if (f.glow >= 1) { f.phase = "build"; f.glow = 1; f.heat = HEAT0; f.tinder = Math.max(f.tinder, TINDER_RELIGHT); return "flame"; }
-  if (f.glow <= 0) { f.glow = 0; f.phase = "spark"; f.tinder = 1; f.coal = 0; f.outs++; return over > 0 ? "blown" : "died"; }
+  if (f.glow <= 0) { resetToShave(f); return over > 0 ? "blown" : "died"; }
   return null;
 }
-function stock(f, dt) { // the wood tray refills: a new stick, or null
+function stock(f, dt) { // the wood table refills: a new stick, or null
   if (f.tray.length >= TRAY_STICKS) { f.filled = true; return null; }
   if ((f.stockT += dt) < (f.filled ? STOCK_EVERY : STOCK_FIRST)) return null;
   f.stockT = 0;
@@ -102,14 +100,14 @@ function stock(f, dt) { // the wood tray refills: a new stick, or null
   f.tray.push(st);
   return st;
 }
-function addStick(f, st) { // from the tray onto the fire
+function addStick(f, st) { // from the table onto the fire
   const i = f.tray.indexOf(st);
   if (i >= 0) f.tray.splice(i, 1);
   Object.assign(st, { warm: 0, lit: false, fuel: lifeOf(st.d, st.l), life: lifeOf(st.d, st.l) });
   f.sticks.push(st);
 }
 const power = (st) => POW * st.d * st.l * Math.min(1, st.fuel / (FADE * st.life));
-function buildStep(f, air, dt) { // → "won", "embers" (out, coals left: blow), "dead" (out: strike) or null
+function buildStep(f, air, dt) { // → "won", "dead" (fire went out: start all over) or null
   let gen = 0, absorb = 0;
   if (f.tinder > 0) { gen += TINDER_P; f.tinder = Math.max(0, f.tinder - dt / TINDER_LIFE); }
   for (const st of f.sticks) {
@@ -122,14 +120,8 @@ function buildStep(f, air, dt) { // → "won", "embers" (out, coals left: blow),
   gen *= 1 + AIR_BOOST * air01(air);
   f.smother = absorb > gen - COOL * f.heat && absorb > 0.3;
   f.heat = Math.max(0, f.heat + (gen - absorb - COOL * f.heat) * dt);
-  f.coal += (COAL_K * gen - COAL_DECAY * f.coal) * dt;
   if (f.heat >= ROPE_H && (f.rope += dt / ROPE_BURN) >= 1) { f.phase = "won"; return "won"; }
-  if (f.heat < HEAT_OUT) { // smothered or burned out: the cold wood comes off
-    f.sticks = []; f.heat = 0; f.outs++; f.smother = false;
-    if (f.coal >= COAL_MIN) { f.phase = "blow"; f.glow = Math.min(EMBER_COALS, Math.max(EMBER0, f.coal)); return "embers"; }
-    f.phase = "spark"; f.tinder = 1; f.coal = 0;
-    return "dead";
-  }
+  if (f.heat < HEAT_OUT) { resetToShave(f); return "dead"; }
   return null;
 }
 // Fanning: feed it the acceleration along the screen normal (m/s²) and the time (s); strength(t) is the air.
@@ -158,93 +150,209 @@ const $ = (id) => document.getElementById(id);
 const canvas = $("c"), ctx = canvas.getContext("2d");
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (u) => { u = clamp(u, 0, 1); const c = 1.7; return 1 + (c + 1) * (u - 1) ** 3 + c * (u - 1) ** 2; }; // easeOutBack: the pop-in
-const INK = "#2b2418", ROPE = "#d9c08a";
+const INK = "#1c150e", ROPE = "#d9c08a";
 
-// ---- layout (CSS px): looking down at the pit, the sea a strip at the top; U scales the props to the screen ----
+// ---- minimal Web Audio sound effects (gentle tactile foley, zero audio files) ----
+const sfx = (() => {
+  let ac = null, master = null, nbuf = null, blowGain = null, blowFilter = null;
+  let muted = false, lastScrape = 0, lastSpark = 0, lastCrackle = 0;
+  function init() {
+    if (ac) { if (ac.state === "suspended") ac.resume().catch(() => {}); return; }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    try {
+      ac = new Ctx();
+      master = ac.createGain(); master.gain.value = muted ? 0 : 0.2; master.connect(ac.destination);
+      nbuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const d = nbuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const src = ac.createBufferSource(); src.buffer = nbuf; src.loop = true;
+      blowFilter = ac.createBiquadFilter(); blowFilter.type = "lowpass"; blowFilter.frequency.value = 440;
+      blowGain = ac.createGain(); blowGain.gain.value = 0;
+      src.connect(blowFilter); blowFilter.connect(blowGain); blowGain.connect(master); src.start();
+    } catch { ac = null; }
+  }
+  function noise(dur, type, f0, f1, q, vol) {
+    if (!ac || muted) return;
+    const now = ac.currentTime, src = ac.createBufferSource(), flt = ac.createBiquadFilter(), g = ac.createGain();
+    src.buffer = nbuf; flt.type = type; flt.Q.value = q;
+    flt.frequency.setValueAtTime(f0, now);
+    if (f1 !== f0) flt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + dur);
+    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + Math.min(0.012, dur * 0.25));
+    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    src.connect(flt); flt.connect(g); g.connect(master); src.start(now, Math.random() * 0.5, dur + 0.02);
+  }
+  function tone(dur, type, f0, f1, vol, delay = 0) {
+    if (!ac || muted) return;
+    const now = ac.currentTime + delay, osc = ac.createOscillator(), g = ac.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(f0, now);
+    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + dur);
+    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    osc.connect(g); g.connect(master); osc.start(now); osc.stop(now + dur + 0.02);
+  }
+  return {
+    unlock: init,
+    toggle() {
+      muted = !muted;
+      if (master && ac) master.gain.setTargetAtTime(muted ? 0 : 0.2, ac.currentTime, 0.02);
+      return muted;
+    },
+    snap() { tone(0.055, "sine", 170, 82, 0.34); noise(0.03, "bandpass", 650, 420, 1.5, 0.12); },
+    flip() { tone(0.045, "triangle", 270, 420, 0.2); },
+    scrape() {
+      const t = performance.now(); if (t - lastScrape < 68) return; lastScrape = t;
+      noise(0.04, "bandpass", 2600 + Math.random() * 600, 1900, 3.2, 0.22);
+    },
+    spark(verdict) {
+      const t = performance.now(); if (t - lastSpark < 55) return; lastSpark = t;
+      if (verdict === "slow") { noise(0.035, "bandpass", 950, 700, 2.2, 0.14); return; }
+      noise(0.048, "bandpass", 4200 + Math.random() * 900, 2600, 2.5, verdict === "good" ? 0.26 : 0.18);
+      if (verdict === "good") tone(0.025, "sine", 3200 + Math.random() * 1400, 2100, 0.07);
+    },
+    catch() { tone(0.09, "sine", 190, 340, 0.22); noise(0.18, "bandpass", 340, 950, 1.4, 0.34); },
+    flame() { noise(0.28, "bandpass", 220, 560, 1.2, 0.38); tone(0.16, "sine", 140, 230, 0.18); },
+    ignite() { noise(0.032, "highpass", 1500, 1100, 1.0, 0.22); tone(0.05, "sine", 210, 120, 0.16); },
+    crackle() {
+      const t = performance.now(); if (t - lastCrackle < 140) return; lastCrackle = t;
+      noise(0.015, "highpass", 2100 + Math.random() * 1200, 1600, 1.2, 0.11);
+    },
+    out() { noise(0.22, "lowpass", 640, 130, 1.0, 0.28); tone(0.16, "sine", 210, 110, 0.14); },
+    win() {
+      noise(0.05, "bandpass", 1500, 900, 2.0, 0.32);
+      [523.25, 659.25, 783.99].forEach((f, i) => tone(0.26, "triangle", f, f, 0.22, 0.05 + i * 0.11));
+    },
+    blow(level) {
+      if (!ac || !blowGain) return;
+      const now = ac.currentTime, v = muted ? 0 : clamp(level, 0, 1);
+      blowGain.gain.setTargetAtTime(v * 0.24, now, 0.08);
+      blowFilter.frequency.setTargetAtTime(340 + v * 360, now, 0.08);
+    },
+  };
+})();
+
+// ---- layout (CSS px): Tribal Council at night behind your station, compact wooden table at the bottom ----
 let W = 0, H = 0, U = 1, L = {}, bg = null;
 function resize() {
   const d = devicePixelRatio || 1;
   W = innerWidth; H = innerHeight; canvas.width = W * d; canvas.height = H * d;
   U = Math.min(W / 390, H / 760);
-  const top = H * 0.665, bot = H - Math.max(10, H * 0.015);
-  L = { horizon: H * 0.135, shore: H * 0.2, ropeY: H * 0.25, posts: [W * 0.08, W * 0.92],
-    pit: { x: W / 2, y: H * 0.47, rx: W * 0.37, ry: H * 0.068 }, nest: { x: W / 2, y: H * 0.452, rx: 50 * U, ry: 15 * U },
-    meterY: H * 0.625, tray: { top, bot, h: bot - top } };
-  L.block = { x: W / 2, y: L.nest.y - 62 * U, w: 120 * U, h: 30 * U };
-  const rodLen = 170 * U, a = 58 * DEG, tip = { x: L.nest.x + 8 * U, y: L.nest.y - 6 * U };
-  L.rod = { tip, top: { x: tip.x - Math.cos(a) * rodLen, y: tip.y - Math.sin(a) * rodLen }, len: rodLen, ang: a };
+  const top = H * 0.805, bot = H - Math.max(8, H * 0.012);
+  L = { horizon: H * 0.315, ropeY: H * 0.305, posts: [W * 0.09, W * 0.91],
+    pit: { x: W / 2, y: H * 0.565, rx: W * 0.37, ry: H * 0.068 }, nest: { x: W / 2, y: H * 0.548, rx: 52 * U, ry: 16 * U },
+    meterY: H * 0.745, tray: { top, bot, h: bot - top } };
+  // Magnesium block rests propped on the back-left rim of the husk/log raft (grounded, not floating in space).
+  L.block = { x: L.nest.x - 4 * U, y: L.nest.y - 20 * U, w: 112 * U, h: 28 * U, ang: -0.14 };
+  // Flipped to its dark flint spine, angled straight down into the tinder hollow.
+  const flLen = 148 * U, a = 54 * DEG, tip = { x: L.nest.x + 8 * U, y: L.nest.y - 4 * U };
+  L.flint = { tip, top: { x: tip.x - Math.cos(a) * flLen, y: tip.y - Math.sin(a) * flLen }, len: flLen, ang: a };
+  L.torches = [
+    { x: W * 0.13, y: L.horizon - 52 * U, baseY: L.horizon + 8 * U, sc: 0.78 },
+    { x: W * 0.87, y: L.horizon - 52 * U, baseY: L.horizon + 8 * U, sc: 0.78 },
+    { x: W * 0.25, y: L.horizon - 42 * U, baseY: L.horizon + 2 * U, sc: 0.58 },
+    { x: W * 0.75, y: L.horizon - 42 * U, baseY: L.horizon + 2 * U, sc: 0.58 },
+  ];
+  L.councilFire = { x: W * 0.5, y: L.horizon - 2 * U };
   ctx.setTransform(d, 0, 0, d, 0, 0); bg = null;
   for (const it of items) home(it);
 }
 addEventListener("resize", () => resize());
 
-// ---- items: the tools and sticks you can drag; each pops in at its home in the tray ----
-// kind: block, scraper, rod, striker, stick. slot: its place in the tray. placed: snapped in place in the scene.
+// ---- items: strictly phased tools and wood on the small table ----
+// kind: block (magnesium), flint (flipped block, flint spine up), machete, stick.
 let items = [];
-const SIZES = { block: [120, 30], scraper: [96, 18], rod: [170, 12], striker: [66, 20] };
-const THICK = [0, 5, 9, 13, 19];
-function size(it) { return it.kind === "stick" ? [it.st.l * 150 * U, THICK[it.st.d] * U] : SIZES[it.kind].map((v) => v * U); }
+const SIZES = { block: [112, 28], flint: [148, 22], machete: [126, 22] };
+const THICK = [0, 5, 9, 13, 18];
+const STICK_SLOTS = [[0.28, 0.30], [0.72, 0.30], [0.22, 0.69], [0.51, 0.69], [0.79, 0.69]];
+function size(it) { return it.kind === "stick" ? [it.st.l * 116 * U, THICK[it.st.d] * U] : SIZES[it.kind].map((v) => v * U); }
 function home(it) {
   const t = L.tray;
   if (it.placed) {
-    if (it.kind === "block") Object.assign(it, { x: L.block.x, y: L.block.y, ang: 0 });
-    if (it.kind === "rod") Object.assign(it, { x: (L.rod.tip.x + L.rod.top.x) / 2, y: (L.rod.tip.y + L.rod.top.y) / 2, ang: L.rod.ang });
+    if (it.kind === "block") Object.assign(it, { x: L.block.x, y: L.block.y, ang: L.block.ang });
+    if (it.kind === "flint") Object.assign(it, { x: (L.flint.tip.x + L.flint.top.x) / 2, y: (L.flint.tip.y + L.flint.top.y) / 2, ang: L.flint.ang });
     return;
   }
-  const y = it.kind === "stick" ? t.top + t.h * (0.17 + 0.185 * it.slot) : t.top + t.h * (it.slot ? 0.7 : 0.34);
-  it.hx = it.kind === "stick" ? W * 0.75 : W * 0.25; it.hy = y;
+  if (it.kind === "stick") {
+    const [fx, fy] = STICK_SLOTS[it.slot % STICK_SLOTS.length];
+    it.hx = W * fx; it.hy = t.top + t.h * fy;
+  } else if (it.kind === "block") {
+    it.hx = W * 0.29; it.hy = t.top + t.h * 0.50;
+  } else { // machete: right side during shave, centered during spark
+    it.hx = f.phase === "spark" ? W * 0.50 : W * 0.72; it.hy = t.top + t.h * 0.50;
+  }
   if (!it.held) Object.assign(it, { x: it.hx, y: it.hy, ang: 0 });
 }
-function addItem(kind, slot, delay = 0, st = null) {
-  const it = { kind, slot, st, born: performance.now() / 1000 + delay, gone: null, placed: false, held: false, ang: 0 };
+function addItem(kind, slot, delay = 0, st = null, placed = false) {
+  const it = { kind, slot, st, born: performance.now() / 1000 + delay, gone: null, placed, held: false, ang: 0 };
   home(it); items.push(it); return it;
 }
 function retire(kinds) { const now = performance.now() / 1000; for (const it of items) if (kinds.includes(it.kind) && it.gone == null) { it.gone = now; it.held = false; } }
 const live = (it) => it.gone == null && performance.now() / 1000 >= it.born;
-function hit(it, x, y) { // inside its (rotated) box, with a margin for fingers
+function hit(it, x, y) { // inside its (rotated) box, with a finger margin
   const [w, h] = size(it), c = Math.cos(-it.ang), s = Math.sin(-it.ang), dx = x - it.x, dy = y - it.y;
   return Math.abs(dx * c - dy * s) < w / 2 + 14 * U && Math.abs(dx * s + dy * c) < h / 2 + 18 * U;
+}
+// Teepee placement: alternating left/right leaning sticks that build UPWARD toward the rope as you add wood.
+function placeOnTeepee(st) {
+  const active = items.filter((it) => it.onFire && it.gone == null);
+  const used = new Set(active.map((it) => it.onFire.slot));
+  let slot = 0; while (used.has(slot)) slot++;
+  const tier = Math.min(4, Math.floor(slot / 2)), side = slot % 2 ? 1 : -1;
+  const spread = Math.max(12, 34 - tier * 4.5 + (Math.random() - 0.5) * 6) * U;
+  const ang = side * (0.96 + Math.random() * 0.18 - tier * 0.05); // steep upward teepee lean
+  const len = st.l * 116 * U * 0.95, baseX = side * spread, baseY = -(2 + tier * 15) * U;
+  const dir = side > 0 ? -1 : 1;
+  return { slot, tier, side, ang, back: (slot % 4) >= 2, dx: baseX + dir * Math.cos(ang) * len * 0.5, dy: baseY + dir * Math.sin(ang) * len * 0.5 };
 }
 
 // ---- game state ----
 // phase (the page): intro, play, done. f.phase (the fire): shave, spark, blow, build, won.
-let f = newFire(1), phase = "intro", tip = "", msg = null, done = null;
+let f = newFire(1), phase = "intro", tip = "", msg = null, burst = 0;
 const BEST_KEY = "fire-making-best";
 const best = () => +localStorage.getItem(BEST_KEY) || 0;
 const show = (id, on) => $(id).classList.toggle("hidden", !on);
 function fmt(ms) { const t = Math.max(0, ms) / 1000; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; }
 function pop(text) { const el = $("pop"); el.textContent = text; el.classList.toggle("long", text.length > 12); el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
-function say(text, color = "#fffbe6", x = W / 2, y = L.nest.y - 100 * U) { msg = { text, color, x, y, at: performance.now() / 1000 }; } // a short word by the action
+function say(text, color = "#fffbe6", x = W / 2, y = L.nest.y - 90 * U) { msg = { text, color, x, y, at: performance.now() / 1000 }; }
 const STEPS = { shave: 1, spark: 2, blow: 3, build: 4, won: 4 };
-const NAMES = { shave: "Shavings", spark: "Spark", blow: "Blow", build: "Build", won: "Fire!" };
+const NAMES = { shave: "Shavings", spark: "Flint", blow: "Blow", build: "Build", won: "Fire!" };
 function hud() {
   $("time").textContent = fmt(f.t * 1000);
   $("step").textContent = `${STEPS[f.phase]}/4 ${NAMES[f.phase]}`;
 }
 function restart() {
-  f = newFire((Math.random() * 2 ** 32) >>> 0); items = []; particles = []; held = null; stroke = null; msg = null; done = null; burst = 0;
+  f = newFire((Math.random() * 2 ** 32) >>> 0); items = []; particles = []; held = null; stroke = null; msg = null; burst = 0; lastSpeed = null;
   show("done", false); phase = "play"; enter("shave");
 }
-// Each step pops in its tools; the last step's go.
+// Strictly phased: each step retires previous items and pops only what you need now.
 function enter(p, why) {
-  show("next", false); msg = null;
-  if (p === "shave") { addItem("block", 0, 0.1); addItem("scraper", 1, 0.25); }
+  show("next", false); msg = null; held = null; endStroke();
+  if (p === "shave") {
+    retire(["block", "flint", "machete", "stick"]); stockSticks = false; lastSpeed = null;
+    addItem("block", 0, 0.12); addItem("machete", 1, 0.24);
+    if (why) { sfx.out(); pop(why === "blown" ? "Blew it out! Start over" : "Fire's out! Start over"); }
+  }
   if (p === "spark") {
-    retire(["block", "scraper", "stick"]); stockSticks = false;
-    if (!items.some((it) => it.kind === "rod" && it.gone == null)) { addItem("rod", 0, 0.25); addItem("striker", 1, 0.4); }
-    if (why) pop(why === "blown" ? "Blew it out!" : "It's out");
+    retire(["block", "machete", "stick"]); stockSticks = false; lastSpeed = null;
+    addItem("flint", 0, 0.05, null, true); // magnesium block flips right onto its flint spine in the nest
+    addItem("machete", 1, 0.18);
+    sfx.flip();
+    say("Flint side up!", "#fffbe6", L.nest.x, L.nest.y - 86 * U);
   }
   if (p === "blow") {
-    retire(["rod", "striker", "stick"]); stockSticks = false;
-    pop(why ? "Embers! Blow" : "It caught!"); navigator.vibrate?.(30);
+    retire(["flint", "machete", "stick"]); stockSticks = false;
+    sfx.catch(); pop("It caught!"); navigator.vibrate?.(30);
   }
-  if (p === "build") { stockSticks = true; pop("Flame!"); navigator.vibrate?.([20, 40, 20]); for (const st of f.tray) addItem("stick", slotFor(), 0, st); }
+  if (p === "build") {
+    retire(["flint", "machete"]); stockSticks = true;
+    sfx.flame(); pop("Flame!"); navigator.vibrate?.([20, 40, 20]);
+    for (const st of f.tray) addItem("stick", slotFor(), 0, st);
+  }
   hud();
 }
 let stockSticks = false;
 function slotFor() { for (let i = 0; i < TRAY_STICKS; i++) if (!items.some((it) => it.kind === "stick" && it.gone == null && !it.onFire && it.slot === i)) return i; return 0; }
 function win() {
-  phase = "done"; burst = performance.now() / 1000; navigator.vibrate?.([30, 50, 30, 50, 60]);
+  phase = "done"; burst = performance.now() / 1000; sfx.blow(0); sfx.win(); navigator.vibrate?.([30, 50, 30, 50, 60]);
   hud(); show("tip", false); show("blow", false); show("next", false);
   const ms = Math.round(f.t * 1000), prev = best(), isBest = !prev || ms < prev;
   if (isBest) localStorage.setItem(BEST_KEY, ms);
@@ -254,9 +362,10 @@ function win() {
   setTimeout(() => { show("done", true); if (isBest) setTimeout(() => { const el = document.createElement("span"); el.className = "stamp ace"; el.textContent = "New best"; row.append(el); }, 400); }, 1600);
 }
 
-// ---- input: drag a tool or a stick; the scraper scrapes and the striker strikes while you drag them ----
-let held = null, stroke = null, sparkAcc = 0;
+// ---- input: drag a tool or stick; the machete scrapes magnesium in 1/4 and strikes flint in 2/4 ----
+let held = null, stroke = null, sparkAcc = 0, lastSpeed = null;
 canvas.addEventListener("pointerdown", (e) => {
+  sfx.unlock();
   if (phase !== "play" || held) return;
   const it = [...items].reverse().find((it) => live(it) && !it.placed && !it.onFire && hit(it, e.clientX, e.clientY));
   if (!it) return;
@@ -270,12 +379,12 @@ canvas.addEventListener("pointermove", (e) => {
 });
 function letGo(e) {
   if (!held || e.pointerId !== held.id) return;
-  const it = held.it; held = null; it.held = false; endStroke();
-  if (it.kind === "block" && f.phase === "shave" && Math.hypot(it.x - L.block.x, it.y - L.block.y) < 90 * U) { it.placed = true; navigator.vibrate?.(10); }
-  else if (it.kind === "rod" && f.phase === "spark" && Math.hypot(it.x - L.nest.x, it.y - (L.nest.y - 60 * U)) < 110 * U) { it.placed = true; navigator.vibrate?.(10); }
-  else if (it.kind === "stick" && f.phase === "build" && Math.abs(it.x - L.nest.x) < L.pit.rx && Math.abs(it.y - L.nest.y) < 120 * U) {
-    addStick(f, it.st); it.onFire = { ang: (f.sticks.length % 2 ? 1 : -1) * (0.3 + 0.35 * Math.random()), dx: (Math.random() - 0.5) * 30 * U, lift: Math.min(5, f.sticks.length - 1) };
-    navigator.vibrate?.(10);
+  const it = held.it; held = null; it.held = false; it.ang = 0; endStroke();
+  if (it.kind === "block" && f.phase === "shave" && Math.hypot(it.x - L.block.x, it.y - L.block.y) < 105 * U) {
+    it.placed = true; sfx.snap(); navigator.vibrate?.(10);
+  } else if (it.kind === "stick" && f.phase === "build" && Math.abs(it.x - L.nest.x) < L.pit.rx * 1.1 && it.y < L.meterY && it.y > L.ropeY) {
+    addStick(f, it.st); it.onFire = placeOnTeepee(it.st);
+    sfx.snap(); navigator.vibrate?.(10);
     if (f.heat < need(it.st.d)) say(it.st.d >= 3 ? "Too thick for it yet!" : "Wait for it…", "#ffd27a");
   }
   home(it);
@@ -289,31 +398,42 @@ function move(x, y, ts) {
   held.x = x; held.y = y; held.t = ts;
   it.x = x + held.dx; it.y = y + held.dy;
   if (!(dt > 0)) return;
-  if (it.kind === "scraper") scrape(it, mx, dt);
-  if (it.kind === "striker") rub(it, mx, my, dt);
+  if (it.kind === "machete" && f.phase === "shave") scrape(it, mx, my, dt);
+  if (it.kind === "machete" && f.phase === "spark") rub(it, mx, my, dt);
 }
-function scrape(it, mx, dt) { // the knife's edge along the held block
+function scrape(it, mx, my, dt) { // the machete blade along the propped magnesium block
   const b = items.find((o) => o.kind === "block" && o.placed && o.gone == null);
-  if (!b || f.phase !== "shave" || Math.abs(it.y - L.block.y) > 26 * U || Math.abs(it.x - L.block.x) > L.block.w / 2 + 10 * U) return;
-  const before = f.shavings, add = shave(f, Math.abs(mx) / L.block.w, dt);
-  if (add > 0) for (let i = 0; i < Math.ceil(add * 400); i++) particles.push({ k: "flake", x: it.x + (Math.random() - 0.5) * 16 * U, y: L.block.y + 12 * U, vx: (Math.random() - 0.5) * 40, vy: 30 + 60 * Math.random(), t: 0 });
-  if (before < SHAVE_MIN && f.shavings >= SHAVE_MIN) { show("next", true); say("Enough to try", "#fffbe6"); }
-  if (f.shavings >= 1 && before < 1) { say("Full pile!"); setTimeout(() => f.phase === "shave" && toSpark(), 500); }
+  if (!b || f.phase !== "shave") return;
+  const c = Math.cos(L.block.ang), s = Math.sin(L.block.ang), dx = it.x - L.block.x, dy = it.y - L.block.y;
+  const along = dx * c + dy * s, off = Math.abs(-dx * s + dy * c);
+  if (off > 30 * U || Math.abs(along) > L.block.w / 2 + 12 * U) { it.ang = 0; return; }
+  it.ang = L.block.ang - 0.18;
+  const dAlong = Math.abs(mx * c + my * s), before = f.shavings, add = shave(f, dAlong / L.block.w, dt);
+  if (add > 0) {
+    sfx.scrape();
+    for (let i = 0; i < Math.ceil(add * 400); i++) {
+      particles.push({ k: "flake", x: it.x + (Math.random() - 0.5) * 14 * U, y: it.y + 8 * U, vx: (Math.random() - 0.5) * 35, vy: 28 + 55 * Math.random(), t: 0 });
+    }
+  }
+  if (before < SHAVE_MIN && f.shavings >= SHAVE_MIN) { show("next", true); say("Enough to spark", "#fffbe6"); }
+  if (f.shavings >= 1 && before < 1) { say("Full pile!"); setTimeout(() => f.phase === "shave" && toSpark(), 450); }
 }
 function toSpark() { if (f.phase !== "shave") return; f.phase = "spark"; enter("spark"); }
-// The striker on the rod: how far down it (rod lengths) it moved, how fast (smoothed), and the sparks that throws.
+// Dragging the machete down the dark flint spine: distance (in flint lengths), smoothed speed, and sparks thrown.
 function rub(it, mx, my, dt) {
-  const rod = items.find((o) => o.kind === "rod" && o.placed && o.gone == null), R = L.rod;
-  if (!rod || f.phase !== "spark") return;
+  const fl = items.find((o) => o.kind === "flint" && o.placed && o.gone == null), R = L.flint;
+  if (!fl || f.phase !== "spark") return;
   const ux = (R.tip.x - R.top.x) / R.len, uy = (R.tip.y - R.top.y) / R.len, px = it.x - R.top.x, py = it.y - R.top.y;
   const along = (px * ux + py * uy) / R.len, off = Math.abs(px * uy - py * ux), d = (mx * ux + my * uy) / R.len;
   held.v += (d / dt - held.v) * Math.min(1, dt / 0.04);
-  if (off > 34 * U || along < -0.05 || along > 1.02) { endStroke(); return; }
-  if (d < -0.02) { endStroke(); return; } // going back up for the next stroke
+  if (off > 38 * U || along < -0.06 || along > 1.04) { it.ang = 0; endStroke(); return; }
+  it.ang = R.ang - Math.PI * 0.42; // angle blade across the flint edge
+  if (d < -0.02) { endStroke(); return; } // lifting back up for the next stroke
   if (d <= 0) return;
   stroke ??= { len: 0, vsum: 0 };
   stroke.len += d; stroke.vsum += held.v * d;
   const sk = strike(held.v);
+  if (d > 0.01) sfx.spark(sk.verdict);
   sparkAcc += sk.perLen * d;
   for (; sparkAcc >= 1; sparkAcc--) throwSpark(it.x, it.y, ux, uy, Math.random() < sk.land, sk.q, held.v);
 }
@@ -323,13 +443,12 @@ function endStroke() {
   if (s.len < 0.2) return;
   const v = s.vsum / s.len, k = strike(v).verdict;
   lastSpeed = v;
-  say(k === "slow" ? "Too slow" : k === "fast" ? "Too fast" : "Good!", k === "good" ? "#9be08a" : "#ffb38a", L.rod.top.x - 10 * U, L.rod.top.y + 40 * U);
+  say(k === "slow" ? "Too slow" : k === "fast" ? "Too fast" : "Good!", k === "good" ? "#9be08a" : "#ffb38a", L.flint.top.x + 12 * U, L.flint.top.y + 30 * U);
 }
-let lastSpeed = null;
-function throwSpark(x, y, ux, uy, land, q, v) { // landers arc into the nest; the rest spray off and die
+function throwSpark(x, y, ux, uy, land, q, v) { // landers arc into the shavings; the rest spray wide and die
   const T = 0.18 + 0.12 * Math.random(), g = 900;
   if (land) {
-    const tx = L.nest.x + (Math.random() - 0.5) * L.nest.rx * 1.4, ty = L.nest.y - 4 * U + (Math.random() - 0.5) * L.nest.ry;
+    const tx = L.nest.x + (Math.random() - 0.5) * L.nest.rx * 1.35, ty = L.nest.y - 3 * U + (Math.random() - 0.5) * L.nest.ry;
     particles.push({ k: "spark", x, y, vx: (tx - x) / T, vy: (ty - y) / T - g * T / 2, g, t: 0, T, land, q });
   } else {
     const sp = 300 + 120 * v, a = Math.atan2(uy, ux) + (Math.random() - 0.5) * 2.2;
@@ -346,80 +465,143 @@ addEventListener("devicemotion", (e) => {
   motionSeen = true; fan.push(z, e.timeStamp / 1000);
 });
 const air = () => (fakeAir != null ? fakeAir : keyBlow ? AIR_KEY : fan.strength(performance.now() / 1000));
-addEventListener("keydown", (e) => { if (e.code === "Space") { keyBlow = true; e.preventDefault(); } });
+addEventListener("keydown", (e) => { if (e.code === "Space") { sfx.unlock(); keyBlow = true; e.preventDefault(); } });
 addEventListener("keyup", (e) => { if (e.code === "Space") keyBlow = false; });
-for (const [ev, on] of [["pointerdown", true], ["pointerup", false], ["pointercancel", false], ["pointerleave", false]]) $("blow").addEventListener(ev, () => { keyBlow = on; });
+for (const [ev, on] of [["pointerdown", true], ["pointerup", false], ["pointercancel", false], ["pointerleave", false]]) {
+  $("blow").addEventListener(ev, () => { if (on) sfx.unlock(); keyBlow = on; });
+}
 
 // ---- the step: the fire's model runs at 120 Hz while you play ----
-let particles = [], burst = 0, airNow = 0;
+let particles = [], airNow = 0;
 const STEP = 1 / 120;
 function step(dt) {
   if (phase !== "play") return;
   f.t += dt; airNow = air();
   if (f.phase === "blow") {
+    sfx.blow(air01(airNow));
     const ev = blowStep(f, airNow, dt);
     if (ev === "flame") enter("build");
-    else if (ev) enter("spark", ev);
+    else if (ev) enter("shave", ev);
   } else if (f.phase === "build") {
+    sfx.blow(air01(airNow) * 0.65);
     const lit = f.sticks.filter((s) => s.lit).length, ev = buildStep(f, airNow, dt);
-    if (f.sticks.filter((s) => s.lit).length > lit) navigator.vibrate?.(8);
+    if (f.sticks.filter((s) => s.lit).length > lit) { sfx.ignite(); navigator.vibrate?.(8); }
+    if (Math.random() < Math.min(0.06, f.heat / 240)) sfx.crackle();
     if (ev === "won") win();
-    else if (ev === "embers") { f.phase = "blow"; enter("blow", ev); }
-    else if (ev === "dead") enter("spark", "died");
+    else if (ev === "dead") enter("shave", "died");
+  } else {
+    sfx.blow(0);
   }
   if (stockSticks && f.phase === "build") { const st = stock(f, dt); if (st) addItem("stick", slotFor(), 0, st); }
-  for (const it of items) if (it.onFire && !f.sticks.includes(it.st)) it.gone ??= performance.now() / 1000; // burned up, or knocked off
+  for (const it of items) if (it.onFire && !f.sticks.includes(it.st)) it.gone ??= performance.now() / 1000;
 }
 function phaseTip() {
-  const b = items.some((o) => o.kind === "block" && o.placed && o.gone == null), r = items.some((o) => o.kind === "rod" && o.placed && o.gone == null);
+  const b = items.some((o) => o.kind === "block" && o.placed && o.gone == null);
   switch (f.phase) {
-    case "shave": return !b ? "Drag the block over the tinder" : f.shavings < SHAVE_MIN ? "Scrape the knife along the block" : "More shavings, easier catch. Strike when ready";
-    case "spark": return !r ? "Drag the rod into the nest" : "Strike down the rod: firm, not frantic";
-    case "blow": return motionSeen ? (airNow > AIR_WILD && f.glow < EMBER_FRAGILE ? "Easy! Too hard blows it out" : "Fan the phone at the fire, gently and steadily") : "Hold Blow (or Space) to blow on the ember";
-    case "build": return f.smother ? "It's smothering! Thin sticks first" : f.heat > ROPE_H * 0.7 ? "Keep it up: burn the rope!" : "Feed it thin sticks first, then thicker";
+    case "shave": return !b ? "Set the magnesium block on the nest" : f.shavings < SHAVE_MIN ? "Scrape the machete across the magnesium" : "More shavings, easier spark — flip when ready";
+    case "spark": return "Drag the machete down the flint: firm, not frantic";
+    case "blow": return motionSeen ? (airNow > AIR_WILD && f.glow < EMBER_FRAGILE ? "Easy! Too hard blows it out" : "Fan the phone gently at the ember") : "Hold Blow (or Space) to nurse the ember";
+    case "build": return f.smother ? "Smothering! Stack thin twigs first" : f.heat > ROPE_H * 0.7 ? "Keep feeding it — burn through the rope!" : "Stack thin wood first, then thicker logs";
     default: return "The rope burned through!";
   }
 }
 
-// ---- drawing: the beach just past noon, flat and matte, as in Hold the Line ----
-const SUN = { x: 0.87, y: 0.092 };
-function beach() {
+// ---- drawing: Tribal Council at night (tiki shelter, torches, fire pit) + your station + small wooden table ----
+function tribalBg() {
   if (bg) return bg;
   const d = devicePixelRatio || 1, c = document.createElement("canvas"); c.width = W * d; c.height = H * d;
   const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0);
-  const sky = g.createLinearGradient(0, 0, 0, L.horizon); sky.addColorStop(0, "#3f97d6"); sky.addColorStop(1, "#bfe3f2");
-  g.fillStyle = sky; g.fillRect(0, 0, W, L.horizon);
-  const sun = { x: W * SUN.x, y: H * SUN.y }, glow = g.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, W * 0.4);
-  glow.addColorStop(0, "rgba(255,252,225,.95)"); glow.addColorStop(0.12, "rgba(255,247,200,.6)"); glow.addColorStop(1, "rgba(255,247,200,0)");
-  g.fillStyle = glow; g.fillRect(0, 0, W, L.horizon);
-  g.fillStyle = "#fffbe6"; g.beginPath(); g.arc(sun.x, sun.y, W * 0.045, 0, 7); g.fill();
-  g.fillStyle = "rgba(255,255,255,.85)";
-  for (const [cx, cy, w] of [[0.18, 0.115, 0.22], [0.45, 0.125, 0.12]]) { g.beginPath(); g.ellipse(W * cx, H * cy, W * w / 2, H * 0.006, 0, 0, 7); g.fill(); }
-  const sea = g.createLinearGradient(0, L.horizon, 0, L.shore); sea.addColorStop(0, "#1f6f9c"); sea.addColorStop(0.6, "#2b9bb5"); sea.addColorStop(1, "#5cc8c2");
-  g.fillStyle = sea; g.fillRect(0, L.horizon, W, L.shore - L.horizon);
-  g.fillStyle = "rgba(255,250,220,.35)";
-  for (let i = 0; i < 40; i++) { const t = i / 40, y = L.horizon + (L.shore - L.horizon) * t * t, w = 4 + 26 * t; g.fillRect(sun.x - w * 2 + ((i * 37) % 11) * w * 0.35, y, w, 1.5); }
-  const sand = g.createLinearGradient(0, L.shore, 0, H); sand.addColorStop(0, "#d9c18c"); sand.addColorStop(1, "#ead7a8");
-  g.fillStyle = sand; g.fillRect(0, L.shore, W, H - L.shore);
-  g.fillStyle = "rgba(150,115,60,.22)"; let seed = 7;
-  for (let i = 0; i < 900; i++) { seed = (seed * 16807) % 2147483647; const a = seed / 2147483647; seed = (seed * 16807) % 2147483647; g.fillRect(a * W, L.shore + (seed / 2147483647) * (H - L.shore), 2, 2); }
-  // the pit: a scorched bed in a ring of stones (the near ones are drawn over the fire, in drawStones)
+  // Night jungle sky with warm Tribal glow near the horizon
+  const sky = g.createLinearGradient(0, 0, 0, L.horizon);
+  sky.addColorStop(0, "#0a0f1c"); sky.addColorStop(0.6, "#171d2e"); sky.addColorStop(1, "#2f2119");
+  g.fillStyle = sky; g.fillRect(0, 0, W, L.horizon + 4);
+  // Faint stars
+  let seed = 17;
+  g.fillStyle = "rgba(255,248,225,.55)";
+  for (let i = 0; i < 36; i++) {
+    seed = (seed * 16807) % 2147483647; const sx = (seed / 2147483647) * W;
+    seed = (seed * 16807) % 2147483647; const sy = (seed / 2147483647) * L.horizon * 0.62;
+    g.fillRect(sx, sy, i % 4 ? 1.3 : 2, i % 4 ? 1.3 : 2);
+  }
+  // Distant jungle tree line & palm fronds framing left and right
+  g.fillStyle = "#0e1517";
+  g.beginPath(); g.moveTo(0, L.horizon);
+  for (let x = 0; x <= W + 20; x += 20) g.lineTo(x, L.horizon - (18 + Math.sin(x * 0.04) * 10 + Math.cos(x * 0.11) * 6) * U);
+  g.lineTo(W, L.horizon); g.closePath(); g.fill();
+  for (const [px, dir] of [[W * 0.04, 1], [W * 0.96, -1]]) {
+    const py = L.horizon - 42 * U;
+    g.strokeStyle = "#0c1213"; g.lineWidth = 4 * U; g.lineCap = "round";
+    for (const [a, len] of [[-0.5, 62], [-0.15, 72], [0.22, 65], [0.55, 50]]) {
+      g.beginPath(); g.moveTo(px, py); g.quadraticCurveTo(px + dir * len * 0.55 * U, py + Math.sin(a) * len * 0.4 * U - 14 * U, px + dir * len * U, py + Math.sin(a) * len * U + 10 * U); g.stroke();
+    }
+  }
+  // Tiki house / Tribal Council pavilion silhouette in background center (open timber pillars beneath pitched thatch)
+  const cx = W * 0.5, roofY = L.horizon - 92 * U, eaveY = L.horizon - 44 * U, rw = 104 * U;
+  g.fillStyle = "#16100b"; g.fillRect(cx - rw * 0.72, eaveY, rw * 1.44, L.horizon - eaveY + 2 * U); // shaded open interior
+  g.fillStyle = "#2b1d13"; g.strokeStyle = "#0d0906"; g.lineWidth = 1.6;
+  for (const dx of [-rw * 0.72, -rw * 0.34, rw * 0.34, rw * 0.72]) {
+    g.fillRect(cx + dx - 3.5 * U, eaveY, 7 * U, L.horizon - eaveY + 4 * U);
+  }
+  g.fillStyle = "#261a12"; g.fillRect(cx - rw * 0.74, L.horizon - 11 * U, rw * 1.48, 5 * U);
+  // Steep thatched tiki roof
+  g.fillStyle = "#322216";
+  g.beginPath(); g.moveTo(cx, roofY); g.lineTo(cx + rw, eaveY); g.lineTo(cx + rw * 0.88, eaveY + 8 * U); g.lineTo(cx - rw * 0.88, eaveY + 8 * U); g.lineTo(cx - rw, eaveY); g.closePath();
+  g.fill(); g.stroke();
+  g.strokeStyle = "rgba(195,132,70,.24)"; g.lineWidth = 1.2;
+  for (let i = -6; i <= 6; i++) { g.beginPath(); g.moveTo(cx + i * 3 * U, roofY + 8 * U); g.lineTo(cx + i * (rw / 6.5), eaveY + 5 * U); g.stroke(); }
+  g.strokeStyle = "#160e09"; g.lineWidth = 3 * U;
+  g.beginPath(); g.moveTo(cx - 12 * U, roofY + 10 * U); g.lineTo(cx + 8 * U, roofY - 8 * U); g.moveTo(cx + 12 * U, roofY + 10 * U); g.lineTo(cx - 8 * U, roofY - 8 * U); g.stroke();
+  // Packed dark tribal earth floor
+  const ground = g.createLinearGradient(0, L.horizon, 0, H);
+  ground.addColorStop(0, "#241b15"); ground.addColorStop(0.45, "#2f231a"); ground.addColorStop(1, "#1a130e");
+  g.fillStyle = ground; g.fillRect(0, L.horizon, W, H - L.horizon);
+  // Subtle earth grit
+  g.fillStyle = "rgba(210,165,110,.06)";
+  for (let i = 0; i < 650; i++) {
+    seed = (seed * 16807) % 2147483647; const gx = (seed / 2147483647) * W;
+    seed = (seed * 16807) % 2147483647; g.fillRect(gx, L.horizon + (seed / 2147483647) * (H - L.horizon), 2, 1.5);
+  }
+  // Background Tribal Council fire pit ring on the ground in front of the tiki shelter
+  const cf = L.councilFire;
+  g.fillStyle = "#140e0a"; g.beginPath(); g.ellipse(cf.x, cf.y + 4 * U, 24 * U, 6 * U, 0, 0, 7); g.fill();
+  g.fillStyle = "#524942"; g.strokeStyle = INK; g.lineWidth = 1;
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; g.beginPath(); g.ellipse(cf.x + Math.cos(a) * 20 * U, cf.y + 4 * U + Math.sin(a) * 4.5 * U, 4 * U, 2.4 * U, 0, 0, 7); g.fill(); g.stroke(); }
+  // Torch poles planted cleanly in the tribal ground (flames drawn dynamically)
+  for (const tc of L.torches) {
+    const h = tc.baseY - tc.y, pw = 5 * U * tc.sc;
+    g.fillStyle = "#3f2a19"; g.strokeStyle = INK; g.lineWidth = 1.2;
+    g.fillRect(tc.x - pw / 2, tc.y, pw, h); g.strokeRect(tc.x - pw / 2, tc.y, pw, h);
+    g.fillStyle = "#2b1c11"; g.beginPath(); g.roundRect(tc.x - pw * 1.15, tc.y - 6 * U * tc.sc, pw * 2.3, 12 * U * tc.sc, 2 * U); g.fill(); g.stroke();
+  }
+  // Foreground fire-making station: scorched pit, back stones, and log raft platform
   const p = L.pit, ash = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.rx);
-  ash.addColorStop(0, "#5a4a3a"); ash.addColorStop(0.7, "#8a7559"); ash.addColorStop(1, "rgba(160,135,95,.0)");
-  g.fillStyle = ash; g.beginPath(); g.ellipse(p.x, p.y, p.rx * 0.95, p.ry * 0.95, 0, 0, 7); g.fill();
+  ash.addColorStop(0, "#140f0c"); ash.addColorStop(0.65, "#231a14"); ash.addColorStop(1, "rgba(35,26,20,0)");
+  g.fillStyle = ash; g.beginPath(); g.ellipse(p.x, p.y, p.rx * 0.96, p.ry * 0.96, 0, 0, 7); g.fill();
   stones(g, true);
-  // the platform: little logs side by side under the nest
   const n = L.nest;
   for (let i = 0; i < 4; i++) {
     const y = n.y + (2 + i * 4) * U, x0 = n.x - 70 * U + i * 3 * U, w = 140 * U - i * 6 * U;
-    g.fillStyle = "rgba(60,40,20,.35)"; g.beginPath(); g.ellipse(n.x - 6 * U, y + 9 * U, w / 2, 4 * U, 0, 0, 7); g.fill();
-    g.fillStyle = i % 2 ? "#8b6440" : "#9b7350"; g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.roundRect(x0, y, w, 9 * U, 4 * U); g.fill(); g.stroke();
-    g.fillStyle = "#c9a477"; g.beginPath(); g.ellipse(x0 + w, y + 4.5 * U, 3 * U, 4.5 * U, 0, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = "rgba(0,0,0,.45)"; g.beginPath(); g.ellipse(n.x, y + 9 * U, w / 2, 4 * U, 0, 0, 7); g.fill();
+    g.fillStyle = i % 2 ? "#6b4a2e" : "#7c5636"; g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.roundRect(x0, y, w, 9 * U, 4 * U); g.fill(); g.stroke();
+    g.fillStyle = "#b0895c"; g.beginPath(); g.ellipse(x0 + w, y + 4.5 * U, 3 * U, 4.5 * U, 0, 0, 7); g.fill(); g.stroke();
   }
-  // the posts' shadows: a high sun, cast a little left
-  g.fillStyle = "rgba(90,70,40,.25)";
-  for (const x of L.posts) { g.beginPath(); g.ellipse(x - 10 * U, L.pit.y + 6 * U, 16 * U, 4 * U, 0, 0, 7); g.fill(); }
   bg = c; return bg;
+}
+function drawTribalLights(t) {
+  // Background Tribal Council fire + warm bounce on the tiki house
+  const cf = L.councilFire, flk = 0.88 + 0.12 * Math.sin(t * 9.3) + 0.06 * Math.sin(t * 17.1);
+  const cg = ctx.createRadialGradient(cf.x, cf.y - 6 * U, 0, cf.x, cf.y - 6 * U, 105 * U * flk);
+  cg.addColorStop(0, "rgba(255,145,45,.38)"); cg.addColorStop(0.45, "rgba(235,95,25,.14)"); cg.addColorStop(1, "rgba(235,95,25,0)");
+  ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(cf.x, cf.y - 6 * U, 105 * U * flk, 0, 7); ctx.fill();
+  flame(cf.x, cf.y + 3 * U, 24 * U * flk, 22 * U, t * 1.15);
+  // Flickering Tribal torches
+  for (let i = 0; i < L.torches.length; i++) {
+    const tc = L.torches[i], f1 = 0.86 + 0.14 * Math.sin(t * 10 + i * 2.1);
+    const tg = ctx.createRadialGradient(tc.x, tc.y - 10 * U * tc.sc, 0, tc.x, tc.y - 10 * U * tc.sc, 44 * U * tc.sc * f1);
+    tg.addColorStop(0, "rgba(255,155,50,.45)"); tg.addColorStop(1, "rgba(255,120,30,0)");
+    ctx.fillStyle = tg; ctx.beginPath(); ctx.arc(tc.x, tc.y - 10 * U * tc.sc, 44 * U * tc.sc * f1, 0, 7); ctx.fill();
+    flame(tc.x, tc.y - 5 * U * tc.sc, 20 * U * tc.sc * f1, 12 * U * tc.sc, t + i * 1.7);
+  }
 }
 function stones(g, back) { // the ring, back half or front half
   const p = L.pit;
@@ -427,81 +609,64 @@ function stones(g, back) { // the ring, back half or front half
     const a = (i / 16) * 2 * Math.PI + 0.1, y = p.y + Math.sin(a) * p.ry;
     if ((Math.sin(a) > 0.15) === back) continue;
     const x = p.x + Math.cos(a) * p.rx, r = (11 + ((i * 7) % 5)) * U * (0.85 + 0.25 * Math.sin(a));
-    g.fillStyle = "rgba(60,45,25,.3)"; g.beginPath(); g.ellipse(x - 3 * U, y + r * 0.45, r, r * 0.4, 0, 0, 7); g.fill();
-    g.fillStyle = ["#8d8a80", "#a19d92", "#7a776e"][i % 3]; g.strokeStyle = INK; g.lineWidth = 1.5;
+    g.fillStyle = "rgba(0,0,0,.4)"; g.beginPath(); g.ellipse(x, y + r * 0.45, r, r * 0.4, 0, 0, 7); g.fill();
+    g.fillStyle = ["#5d5852", "#6c665f", "#4e4a45"][i % 3]; g.strokeStyle = INK; g.lineWidth = 1.5;
     g.beginPath(); g.ellipse(x, y, r, r * 0.62, (i % 3 - 1) * 0.2, 0, 7); g.fill(); g.stroke();
-    g.fillStyle = "rgba(255,255,255,.18)"; g.beginPath(); g.ellipse(x + r * 0.2, y - r * 0.25, r * 0.45, r * 0.18, 0, 0, 7); g.fill();
+    g.fillStyle = "rgba(255,190,120,.14)"; g.beginPath(); g.ellipse(x, y - r * 0.24, r * 0.45, r * 0.18, 0, 0, 7); g.fill();
   }
 }
-function waves(t) { // swells rolling in and the foam line lapping up the sand and back
-  ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 2;
-  for (let k = 0; k < 2; k++) {
-    const u = ((t / 7 + k / 2) % 1), y = L.horizon + (L.shore - L.horizon) * (0.2 + 0.8 * u * u);
-    ctx.globalAlpha = Math.sin(u * Math.PI); ctx.beginPath();
-    for (let x = 0; x <= W + 24; x += 24) ctx.lineTo(x, y + Math.sin(x / 45 + k * 2) * 1.2);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-  const wash = L.shore + H * 0.008 + Math.sin(t * 0.8) * H * 0.008, edge = (x) => wash + Math.sin(x / 38 + t * 0.9) * 2.5;
-  ctx.fillStyle = "rgba(92,200,194,.55)"; ctx.beginPath(); ctx.moveTo(0, L.shore - 2);
-  for (let x = 0; x <= W + 16; x += 16) ctx.lineTo(x, edge(x));
-  ctx.lineTo(W + 16, L.shore - 2); ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 2.5; ctx.beginPath();
-  for (let x = 0; x <= W + 16; x += 16) ctx.lineTo(x, edge(x));
-  ctx.stroke();
-}
-function drawPostsAndRope(t) {
-  const y = L.ropeY, [a, b] = L.posts, base = L.pit.y + 4 * U, w = 14 * U;
+function drawPostsAndRope() {
+  const y = L.ropeY, [a, b] = L.posts, base = L.pit.y + 4 * U, w = 13 * U;
   for (const x of [a, b]) {
-    ctx.fillStyle = "#8a6238"; ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 22 * U, w, base - y + 22 * U, 3 * U); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "rgba(255,255,255,.15)"; ctx.fillRect(x + w / 2 - 5 * U, y - 20 * U, 2.5 * U, base - y + 18 * U);
-    ctx.fillStyle = ROPE; ctx.beginPath(); ctx.roundRect(x - w / 2 - 2 * U, y - 6 * U, w + 4 * U, 9 * U, 2 * U); ctx.fill(); ctx.stroke(); // the lashing
+    ctx.fillStyle = "#6e4b2a"; ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 20 * U, w, base - y + 20 * U, 3 * U); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(255,190,110,.16)"; ctx.fillRect(x + (x < W / 2 ? 2 * U : -w / 2 + 2 * U), y - 18 * U, 2.5 * U, base - y + 16 * U);
+    ctx.fillStyle = ROPE; ctx.beginPath(); ctx.roundRect(x - w / 2 - 2 * U, y - 6 * U, w + 4 * U, 9 * U, 2 * U); ctx.fill(); ctx.stroke();
   }
   const sag = 8 * U, mid = (a + b) / 2, char = clamp(f.rope, 0, 1), cut = f.phase === "won";
   if (!cut) {
     ctx.strokeStyle = INK; ctx.lineWidth = 6 * U; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(a, y); ctx.quadraticCurveTo(mid, y + 2 * sag, b, y); ctx.stroke();
     ctx.strokeStyle = ROPE; ctx.lineWidth = 4 * U; ctx.stroke();
-    if (char > 0) { // charring from the middle out
+    if (char > 0) {
       const g = ctx.createRadialGradient(mid, y + sag, 0, mid, y + sag, 10 * U + 40 * U * char);
-      g.addColorStop(0, `rgba(30,20,10,${0.4 + 0.6 * char})`); g.addColorStop(1, "rgba(30,20,10,0)");
+      g.addColorStop(0, `rgba(25,14,6,${0.5 + 0.5 * char})`); g.addColorStop(1, "rgba(25,14,6,0)");
       ctx.strokeStyle = g; ctx.lineWidth = 5 * U; ctx.stroke();
     }
-  } else { // burned through: each half swings down from its post
+  } else {
     const u = clamp((performance.now() / 1000 - burst) / 1.2, 0, 1), len = (b - a) / 2;
     for (const [x, s] of [[a, 1], [b, -1]]) {
-      const ang = (1 - ease(u) * 0.95) * 0 + ease(u) * 1.35 + Math.sin(u * 9) * 0.12 * (1 - u), ex = x + s * Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
+      const ang = ease(u) * 1.35 + Math.sin(u * 9) * 0.12 * (1 - u), ex = x + s * Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
       ctx.strokeStyle = INK; ctx.lineWidth = 6 * U; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
       ctx.strokeStyle = ROPE; ctx.lineWidth = 4 * U; ctx.stroke();
-      ctx.fillStyle = "#ff9a3a"; ctx.beginPath(); ctx.arc(ex, ey, 3 * U * (1 - u * 0.7), 0, 7); ctx.fill();
+      ctx.fillStyle = "#ff9a3a"; ctx.beginPath(); ctx.arc(ex, ey, 3.2 * U * (1 - u * 0.7), 0, 7); ctx.fill();
     }
   }
 }
-function drawNest(t) {
+function drawNest() {
   const n = L.nest;
-  ctx.fillStyle = "#7a5530"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(n.x, n.y, n.rx, n.ry, 0, 0, 7); ctx.fill(); ctx.stroke();
-  ctx.strokeStyle = "rgba(205,160,100,.75)"; ctx.lineWidth = 1.2; // husk fibres
+  ctx.fillStyle = "#6d4b28"; ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(n.x, n.y, n.rx, n.ry, 0, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "rgba(195,148,88,.72)"; ctx.lineWidth = 1.2;
   for (let i = 0; i < 26; i++) { const a = i * 2.4, r = (0.3 + ((i * 37) % 10) / 14) * n.rx; ctx.beginPath(); ctx.moveTo(n.x + Math.cos(a) * r * 0.4, n.y + Math.sin(a) * r * 0.25); ctx.quadraticCurveTo(n.x + Math.cos(a + 0.6) * r, n.y + Math.sin(a + 0.6) * r * 0.3 - 4 * U, n.x + Math.cos(a + 1) * r, n.y + Math.sin(a + 1) * r * 0.28); ctx.stroke(); }
-  ctx.fillStyle = "#4a3018"; ctx.beginPath(); ctx.ellipse(n.x, n.y - 1 * U, n.rx * 0.45, n.ry * 0.45, 0, 0, 7); ctx.fill(); // its hollow
-  const k = Math.round(f.shavings * 90); // the shavings: a silver drift in the hollow, growing
+  ctx.fillStyle = "#3c2612"; ctx.beginPath(); ctx.ellipse(n.x, n.y - 1 * U, n.rx * 0.45, n.ry * 0.45, 0, 0, 7); ctx.fill();
+  const k = Math.round(f.shavings * 90);
   for (let i = 0; i < k; i++) {
     const a = i * 2.39996, r = Math.sqrt((i + 0.5) / 90) * n.rx * 0.75;
-    ctx.fillStyle = i % 3 ? "#e8e6df" : "#bdbab0"; ctx.fillRect(n.x + Math.cos(a) * r - 1.5 * U, n.y + Math.sin(a) * r * 0.32 - 1 * U - (1 - r / n.rx) * 3 * U * f.shavings, 3 * U, 1.6 * U);
+    ctx.fillStyle = i % 3 ? "#f0eee6" : "#c6c3b9"; ctx.fillRect(n.x + Math.cos(a) * r - 1.5 * U, n.y + Math.sin(a) * r * 0.32 - 1 * U - (1 - r / n.rx) * 3 * U * f.shavings, 3 * U, 1.6 * U);
   }
 }
 function drawStick(st, x, y, ang, sc, lit) {
-  const l = st.l * 150 * U * sc, th = THICK[st.d] * U * sc, burnt = st.life ? 1 - st.fuel / st.life : 0, warm = st.warm ?? 0;
+  const l = st.l * 116 * U * sc, th = THICK[st.d] * U * sc, burnt = st.life ? 1 - st.fuel / st.life : 0, warm = st.warm ?? 0;
   ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
-  ctx.fillStyle = "rgba(60,40,20,.3)"; ctx.fillRect(-l / 2 - 2 * U, th / 2, l, 3 * U);
-  const base = lit ? `rgb(${60 - 40 * burnt},${40 - 28 * burnt},${25 - 18 * burnt})` : warm > 0.1 ? "#6a4426" : ["", "#a07a4e", "#8f6a40", "#7d5a36", "#6e4c2c"][st.d];
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(-l / 2, th / 2, l, 3 * U);
+  const base = lit ? `rgb(${70 - 45 * burnt},${42 - 28 * burnt},${25 - 18 * burnt})` : warm > 0.1 ? "#6a4426" : ["", "#b28858", "#9d7446", "#866038", "#704d2c"][st.d];
   ctx.fillStyle = base; ctx.strokeStyle = INK; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.roundRect(-l / 2, -th / 2, l, th, th / 2); ctx.fill(); ctx.stroke();
-  if (!lit) { ctx.strokeStyle = "rgba(40,25,10,.35)"; ctx.lineWidth = 1; for (let i = 1; i < 5; i++) { const xx = -l / 2 + (l * i) / 5 + ((st.d * i * 7) % 5); ctx.beginPath(); ctx.moveTo(xx, -th / 2 + 1); ctx.lineTo(xx + 6 * U, th / 2 - 1); ctx.stroke(); } }
-  ctx.fillStyle = lit ? "#ff8a2a" : "#d8b88a"; ctx.beginPath(); ctx.ellipse(l / 2, 0, Math.max(1.5, th * 0.25), th / 2, 0, 0, 7); ctx.fill(); ctx.stroke();
-  if (lit) { ctx.strokeStyle = `rgba(255,140,40,${0.5 + 0.3 * Math.sin(performance.now() / 120 + st.l * 9)})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(-l / 2, -th / 2, l, th, th / 2); ctx.stroke(); }
+  if (!lit) { ctx.strokeStyle = "rgba(30,18,8,.35)"; ctx.lineWidth = 1; for (let i = 1; i < 5; i++) { const xx = -l / 2 + (l * i) / 5 + ((st.d * i * 7) % 5); ctx.beginPath(); ctx.moveTo(xx, -th / 2 + 1); ctx.lineTo(xx + 5 * U, th / 2 - 1); ctx.stroke(); } }
+  ctx.fillStyle = lit ? "#ff8a2a" : "#dfbf90"; ctx.beginPath(); ctx.ellipse(l / 2, 0, Math.max(1.5, th * 0.25), th / 2, 0, 0, 7); ctx.fill(); ctx.stroke();
+  if (lit) { ctx.strokeStyle = `rgba(255,145,45,${0.55 + 0.3 * Math.sin(performance.now() / 120 + st.l * 9)})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(-l / 2, -th / 2, l, th, th / 2); ctx.stroke(); }
   ctx.restore();
 }
 function flame(cx, y0, h, w, t) { // three layered tongues, flickering
   if (h < 2) return;
-  for (const [col, k, ph] of [["rgba(205,60,30,.88)", 1, 0], ["rgba(245,140,35,.92)", 0.74, 1.7], ["rgba(255,225,110,.95)", 0.45, 3.1]]) {
+  for (const [col, k, ph] of [["rgba(215,62,28,.9)", 1, 0], ["rgba(248,145,35,.94)", 0.74, 1.7], ["rgba(255,232,125,.97)", 0.45, 3.1]]) {
     const hh = h * k * (1 + 0.08 * Math.sin(t * 11 + ph)), ww = w * k, N = 12;
     ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(cx - ww / 2, y0);
     for (let i = 1; i <= N; i++) { const u = i / N, half = (ww / 2) * (1 - u) ** 0.7 * (1 + 0.18 * Math.sin(t * 13 + u * 9 + ph)); ctx.lineTo(cx - half + Math.sin(t * 6 + u * 5 + ph) * ww * 0.12 * u, y0 - hh * u); }
@@ -511,27 +676,31 @@ function flame(cx, y0, h, w, t) { // three layered tongues, flickering
 }
 function drawFire(t) {
   const n = L.nest, reach = n.y - L.ropeY;
-  const glowR = f.phase === "build" || f.phase === "won" ? 40 * U + 120 * U * Math.min(1, f.heat / ROPE_H) : f.phase === "blow" ? 18 * U + 30 * U * f.glow : 0;
-  if (glowR) { // the light on the sand and stones
-    const g = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, glowR * 1.6);
-    g.addColorStop(0, `rgba(255,150,50,${f.phase === "blow" ? 0.25 + 0.35 * f.glow : 0.45})`); g.addColorStop(1, "rgba(255,150,50,0)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(n.x, n.y, glowR * 1.6, glowR * 0.6, 0, 0, 7); ctx.fill();
+  const glowR = f.phase === "build" || f.phase === "won" ? 55 * U + 150 * U * Math.min(1, f.heat / ROPE_H) : f.phase === "blow" ? 26 * U + 45 * U * f.glow : 0;
+  if (glowR) { // rich firelight wash on the dark tribal ground and stones
+    const g = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, glowR * 1.7);
+    g.addColorStop(0, `rgba(255,148,48,${f.phase === "blow" ? 0.3 + 0.35 * f.glow : 0.52})`); g.addColorStop(0.55, "rgba(235,95,25,.18)"); g.addColorStop(1, "rgba(235,95,25,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(n.x, n.y, glowR * 1.7, glowR * 0.78, 0, 0, 7); ctx.fill();
   }
-  for (const it of items) if (it.onFire && it.gone == null) drawStick(it.st, n.x + it.onFire.dx, n.y - (4 + 3 * it.onFire.lift) * U, it.onFire.ang, 0.75, it.st.lit);
-  if (f.phase === "blow") { // the ember: a glow in the hollow, brighter with air
-    const r = (5 + 14 * f.glow) * U, pulse = 0.75 + 0.25 * Math.sin(t * 7) + 0.4 * air01(airNow);
-    const g = ctx.createRadialGradient(n.x, n.y - 2 * U, 0, n.x, n.y - 2 * U, r * 2);
-    g.addColorStop(0, `rgba(255,230,140,${Math.min(1, 0.7 * pulse)})`); g.addColorStop(0.4, "rgba(255,120,30,.7)"); g.addColorStop(1, "rgba(200,50,20,0)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(n.x, n.y - 2 * U, r * 2, r, 0, 0, 7); ctx.fill();
-    if (f.glow > 0.6) flame(n.x, n.y - 2 * U, (f.glow - 0.6) * 60 * U, 18 * U, t);
-    if (Math.random() < 0.15) particles.push({ k: "smoke", x: n.x + (Math.random() - 0.5) * 20 * U, y: n.y - 6 * U, vx: (Math.random() - 0.5) * 8, vy: -25 - 15 * Math.random(), t: 0 });
+  const active = items.filter((it) => it.onFire && it.gone == null).sort((a, b) => a.onFire.tier - b.onFire.tier);
+  for (const it of active) if (it.onFire.back) drawStick(it.st, n.x + it.onFire.dx, n.y + it.onFire.dy, it.onFire.ang, 0.95, it.st.lit);
+  if (f.phase === "blow") {
+    const r = (5 + 15 * f.glow) * U, pulse = 0.75 + 0.25 * Math.sin(t * 7) + 0.4 * air01(airNow);
+    const g = ctx.createRadialGradient(n.x, n.y - 2 * U, 0, n.x, n.y - 2 * U, r * 2.2);
+    g.addColorStop(0, `rgba(255,235,150,${Math.min(1, 0.78 * pulse)})`); g.addColorStop(0.4, "rgba(255,120,30,.75)"); g.addColorStop(1, "rgba(200,50,20,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(n.x, n.y - 2 * U, r * 2.2, r * 1.1, 0, 0, 7); ctx.fill();
+    if (f.glow > 0.6) flame(n.x, n.y - 2 * U, (f.glow - 0.6) * 65 * U, 20 * U, t);
+    if (Math.random() < 0.16) particles.push({ k: "smoke", x: n.x + (Math.random() - 0.5) * 18 * U, y: n.y - 6 * U, vx: (Math.random() - 0.5) * 8, vy: -25 - 15 * Math.random(), t: 0 });
   }
   if (f.phase === "build" || f.phase === "won") {
+    const stackLift = Math.min(28 * U, active.length * 4 * U);
     const h = Math.min(1.25, f.heat / ROPE_H) * reach + (f.phase === "won" ? 30 * U * Math.max(0, 1 - (t - burst) / 1.5) : 0);
-    flame(n.x, n.y - 2 * U, h, (36 + 70 * Math.min(1, f.heat / 8)) * U, t);
-    if (Math.random() < Math.min(0.6, f.heat / 20)) particles.push({ k: "ember", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - h * 0.6, vx: (Math.random() - 0.5) * 30, vy: -60 - 60 * Math.random(), t: 0 });
-    if (f.smother && Math.random() < 0.4) particles.push({ k: "smoke", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - 10 * U, vx: (Math.random() - 0.5) * 12, vy: -30 - 20 * Math.random(), t: 0, thick: true });
+    flame(n.x, n.y - 2 * U - stackLift * 0.25, h, (38 + 68 * Math.min(1, f.heat / 8)) * U, t);
+    if (Math.random() < Math.min(0.65, f.heat / 18)) particles.push({ k: "ember", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - h * 0.55, vx: (Math.random() - 0.5) * 32, vy: -62 - 62 * Math.random(), t: 0 });
+    if (f.smother && Math.random() < 0.42) particles.push({ k: "smoke", x: n.x + (Math.random() - 0.5) * 30 * U, y: n.y - 12 * U - stackLift * 0.4, vx: (Math.random() - 0.5) * 12, vy: -30 - 20 * Math.random(), t: 0, thick: true });
   }
+  // Front teepee sticks frame the base of the flame
+  for (const it of active) if (!it.onFire.back) drawStick(it.st, n.x + it.onFire.dx, n.y + it.onFire.dy, it.onFire.ang, 0.95, it.st.lit);
 }
 function drawParticles(dt) {
   const n = L.nest, keep = [];
@@ -540,99 +709,124 @@ function drawParticles(dt) {
     if (p.k === "spark") {
       p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt;
       if (p.t >= p.T) { if (p.land && f.phase === "spark" && phase === "play" && spark(f, p.q, Math.random())) enter("blow"); continue; }
-      ctx.strokeStyle = p.land ? "#fff6c0" : "#ffcf6a"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.02, p.y - p.vy * 0.02); ctx.stroke();
+      ctx.strokeStyle = p.land ? "#fff8c8" : "#ffcf6a"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.022, p.y - p.vy * 0.022); ctx.stroke();
     } else if (p.k === "flake") {
       p.vy += 300 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
-      if (p.y > n.y - 3 * U) continue;
-      ctx.fillStyle = "#e8e6df"; ctx.fillRect(p.x, p.y, 2.5 * U, 1.5 * U);
-    } else { // smoke and embers drift up
+      if (p.y > n.y - 2 * U) continue;
+      ctx.fillStyle = "#f0eee6"; ctx.fillRect(p.x, p.y, 2.5 * U, 1.5 * U);
+    } else {
       p.x += p.vx * dt; p.y += p.vy * dt;
       const life = p.k === "ember" ? 1.2 : 2.2;
       if (p.t > life) continue;
       const a = 1 - p.t / life;
-      if (p.k === "ember") { ctx.fillStyle = `rgba(255,170,60,${a})`; ctx.fillRect(p.x, p.y, 2.5 * U, 2.5 * U); }
-      else { ctx.fillStyle = `rgba(${p.thick ? "90,85,80" : "235,232,225"},${0.35 * a})`; ctx.beginPath(); ctx.arc(p.x, p.y, (4 + 14 * p.t) * U, 0, 7); ctx.fill(); }
+      if (p.k === "ember") { ctx.fillStyle = `rgba(255,175,65,${a})`; ctx.fillRect(p.x, p.y, 2.5 * U, 2.5 * U); }
+      else { ctx.fillStyle = `rgba(${p.thick ? "110,104,98" : "215,210,202"},${0.32 * a})`; ctx.beginPath(); ctx.arc(p.x, p.y, (4 + 14 * p.t) * U, 0, 7); ctx.fill(); }
     }
     keep.push(p);
   }
   particles = keep.length > 600 ? keep.slice(-600) : keep;
 }
 function drawStones() { stones(ctx, false); }
-function drawTray() {
-  const t = L.tray, x0 = 8 * U, w = W - 16 * U;
-  ctx.fillStyle = "rgba(60,40,20,.3)"; ctx.beginPath(); ctx.roundRect(x0 - 4 * U, t.top + 6 * U, w, t.h, 12 * U); ctx.fill();
-  ctx.fillStyle = "#b98d55"; ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x0, t.top, w, t.h, 12 * U); ctx.fill(); ctx.stroke();
-  ctx.save(); ctx.clip(); ctx.strokeStyle = "rgba(90,60,25,.35)"; ctx.lineWidth = 3 * U; // a woven palm mat
-  for (let x = -t.h; x < W; x += 14 * U) { ctx.beginPath(); ctx.moveTo(x, t.top); ctx.lineTo(x + t.h, t.bot); ctx.stroke(); }
-  ctx.strokeStyle = "rgba(255,240,200,.15)"; for (let x = 0; x < W + t.h; x += 14 * U) { ctx.beginPath(); ctx.moveTo(x, t.top); ctx.lineTo(x - t.h, t.bot); ctx.stroke(); }
+function drawTable() { // compact perspective wooden table directly in front of you — no TOOLS/WOOD divider
+  const t = L.tray, ins = 14 * U, lip = 10 * U;
+  ctx.fillStyle = "rgba(0,0,0,.5)";
+  ctx.beginPath(); ctx.moveTo(ins + 2, t.top + 4); ctx.lineTo(W - ins - 2, t.top + 4); ctx.lineTo(W - 4, t.bot + 4); ctx.lineTo(4, t.bot + 4); ctx.closePath(); ctx.fill();
+  // Table top surface (warm weathered tribal wood planks)
+  const g = ctx.createLinearGradient(0, t.top, 0, t.bot);
+  g.addColorStop(0, "#7c5636"); g.addColorStop(0.55, "#67462b"); g.addColorStop(1, "#533720");
+  ctx.fillStyle = g; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(ins, t.top); ctx.lineTo(W - ins, t.top); ctx.lineTo(W - 6 * U, t.bot - lip); ctx.lineTo(6 * U, t.bot - lip); ctx.closePath(); ctx.fill(); ctx.stroke();
+  // Plank seams & subtle firelight sheen along the far edge
+  ctx.save(); ctx.clip();
+  ctx.strokeStyle = "rgba(20,12,6,.38)"; ctx.lineWidth = 1.4;
+  for (let i = 1; i < 4; i++) { const y = t.top + ((t.h - lip) * i) / 4; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  const sheen = f.phase === "build" ? 0.14 + 0.18 * Math.min(1, f.heat / ROPE_H) : f.phase === "blow" ? 0.12 : 0.08;
+  const fg = ctx.createLinearGradient(0, t.top, 0, t.top + 28 * U);
+  fg.addColorStop(0, `rgba(255,155,60,${sheen})`); fg.addColorStop(1, "rgba(255,155,60,0)");
+  ctx.fillStyle = fg; ctx.fillRect(0, t.top, W, 28 * U);
   ctx.restore();
-  ctx.strokeStyle = "rgba(43,36,24,.45)"; ctx.lineWidth = 2; ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(W / 2, t.top + 10 * U); ctx.lineTo(W / 2, t.bot - 10 * U); ctx.stroke(); ctx.setLineDash([]);
-  ctx.font = `700 ${11 * U}px Futura, sans-serif`; ctx.fillStyle = "rgba(43,36,24,.7)"; ctx.textAlign = "left"; ctx.fillText("TOOLS", x0 + 10 * U, t.top + 16 * U);
-  ctx.textAlign = "right"; ctx.fillText("WOOD", W - x0 - 10 * U, t.top + 16 * U);
-  if (f.phase === "blow" || (f.phase === "build" && motionSeen)) drawFanIcon(W * 0.25, t.top + t.h * 0.5, performance.now() / 1000);
+  // Front wooden edge/lip
+  ctx.fillStyle = "#3f2816"; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(6 * U, t.bot - lip, W - 12 * U, lip, [0, 0, 6 * U, 6 * U]); ctx.fill(); ctx.stroke();
+  if (f.phase === "blow" && motionSeen) drawFanIcon(W * 0.5, t.top + (t.h - lip) * 0.5, performance.now() / 1000);
 }
-function drawFanIcon(x, y, t) { // a phone rocking toward the fire and back, with air lines
+function drawFanIcon(x, y, t) { // compact rocking phone cue on the small table during Blow
   const a = Math.sin(t * 6) * 0.35, k = air01(airNow);
-  ctx.save(); ctx.translate(x, y); ctx.globalAlpha = f.phase === "blow" ? 1 : 0.5;
-  ctx.strokeStyle = INK; ctx.lineWidth = 2;
-  for (let i = 0; i < 3; i++) { ctx.globalAlpha = (f.phase === "blow" ? 1 : 0.5) * (0.3 + 0.7 * k); ctx.beginPath(); ctx.arc(0, -40 * U, (14 + i * 9) * U, -2.2, -0.9); ctx.stroke(); }
-  ctx.globalAlpha = f.phase === "blow" ? 1 : 0.5; ctx.scale(1, Math.cos(a)); // foreshortened as it tips
-  ctx.fillStyle = "#ece6d6"; ctx.beginPath(); ctx.roundRect(-18 * U, -30 * U, 36 * U, 62 * U, 6 * U); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = "#2f6b3a"; ctx.fillRect(-13 * U, -24 * U, 26 * U, 46 * U);
+  ctx.save(); ctx.translate(x - 42 * U, y);
+  ctx.strokeStyle = "#fff3d1"; ctx.lineWidth = 1.8;
+  for (let i = 0; i < 3; i++) { ctx.globalAlpha = 0.28 + 0.7 * k; ctx.beginPath(); ctx.arc(0, -24 * U, (9 + i * 6) * U, -2.2, -0.9); ctx.stroke(); }
+  ctx.globalAlpha = 1; ctx.scale(1, Math.cos(a));
+  ctx.fillStyle = "#ece6d6"; ctx.strokeStyle = INK; ctx.beginPath(); ctx.roundRect(-13 * U, -20 * U, 26 * U, 40 * U, 5 * U); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#2f6b3a"; ctx.fillRect(-9 * U, -15 * U, 18 * U, 30 * U);
   ctx.restore();
-  if (motionSeen) { ctx.font = `700 ${12 * U}px Futura, sans-serif`; ctx.fillStyle = INK; ctx.textAlign = "center"; ctx.fillText(f.phase === "blow" ? "FAN IT" : "FAN TO BOOST", x, y + 48 * U); }
+  ctx.font = `700 ${13 * U}px Futura, sans-serif`; ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.strokeText("FAN PHONE GENTLY", x - 14 * U, y); ctx.fillText("FAN PHONE GENTLY", x - 14 * U, y);
 }
 function drawItem(it, now) {
-  const age = now - it.born, out = it.gone != null ? 1 - clamp((now - it.gone) / 0.25, 0, 1) : 1, sc = ease(age / 0.35) * out;
+  const age = now - it.born, out = it.gone != null ? 1 - clamp((now - it.gone) / 0.25, 0, 1) : 1, sc = ease(age / 0.32) * out;
   if (age < 0 || sc <= 0.01 || it.onFire) return;
   ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(it.ang); ctx.scale(sc, sc);
-  if (it.held) { ctx.shadowColor = "rgba(0,0,0,.3)"; ctx.shadowBlur = 8; ctx.shadowOffsetY = 6; }
+  if (it.held) { ctx.shadowColor = "rgba(0,0,0,.45)"; ctx.shadowBlur = 10; ctx.shadowOffsetY = 7; }
   const [w, h] = size(it); ctx.strokeStyle = INK; ctx.lineWidth = 1.6;
-  if (it.kind === "block") {
+  if (it.kind === "block") { // Survivor magnesium block with embedded dark flint spine along its top edge
+    if (it.placed) { // grounded contact shadow directly onto the husk/log rim
+      ctx.fillStyle = "rgba(0,0,0,.42)"; ctx.beginPath(); ctx.ellipse(0, h * 0.56, w * 0.54, 6 * U, 0, 0, 7); ctx.fill();
+    }
     const g = ctx.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, "#e2e4e6"); g.addColorStop(1, "#9ea3a8");
     ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w, h, 4 * U); ctx.fill(); ctx.stroke(); ctx.shadowColor = "transparent";
-    ctx.fillStyle = "#6f757b"; ctx.font = `700 ${11 * U}px Futura, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("Mg", 0, 1);
-    ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.beginPath(); ctx.moveTo(-w / 2 + 4, -h / 2 + 3); ctx.lineTo(w / 2 - 4, -h / 2 + 3); ctx.stroke();
-  } else if (it.kind === "scraper") { // a knife: handle left, blade right
-    ctx.fillStyle = "#7b5131"; ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w * 0.42, h, 5 * U); ctx.fill(); ctx.stroke(); ctx.shadowColor = "transparent";
-    ctx.fillStyle = "#c9ced3"; ctx.beginPath(); ctx.moveTo(-w / 2 + w * 0.42, -h / 2 + 2); ctx.lineTo(w / 2, -h / 2 + 2); ctx.lineTo(w / 2 - 8 * U, h / 2 - 2); ctx.lineTo(-w / 2 + w * 0.42, h / 2 - 2); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (it.kind === "rod") { // the handle at the top end (−x), the rod running to the tip (+x)
-    ctx.fillStyle = "#3d3f42"; ctx.beginPath(); ctx.roundRect(-w / 2 + 34 * U, -h * 0.35, w - 34 * U, h * 0.7, 3 * U); ctx.fill(); ctx.stroke(); ctx.shadowColor = "transparent";
-    ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(-w / 2 + 36 * U, -h * 0.3, w - 40 * U, 1.5);
-    ctx.fillStyle = "#a8743f"; ctx.beginPath(); ctx.roundRect(-w / 2, -h, 40 * U, 2 * h, 5 * U); ctx.fill(); ctx.stroke();
-  } else if (it.kind === "striker") {
-    ctx.fillStyle = "#b9bfc6"; ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w, h, 3 * U); ctx.fill(); ctx.stroke(); ctx.shadowColor = "transparent";
-    ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(-w / 2 + 9 * U, 0, 3 * U, 0, 7); ctx.fill();
-    ctx.strokeStyle = "#7b8087"; ctx.beginPath(); ctx.moveTo(-w / 2 + 18 * U, h / 2 - 2); ctx.lineTo(w / 2 - 2, h / 2 - 2); ctx.stroke();
+    // Dark flint strip inset along top edge
+    ctx.fillStyle = "#2d3035"; ctx.beginPath(); ctx.roundRect(-w / 2 + 2, -h / 2 + 1, w - 4, 5.5 * U, 2 * U); ctx.fill();
+    ctx.fillStyle = "#5c6268"; ctx.font = `700 ${11 * U}px Futura, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("Mg", 0, 3 * U);
+  } else if (it.kind === "flint") { // same magnesium block flipped to its dark flint spine, angled into the husk
+    ctx.fillStyle = "#b8bec4"; ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w, h, 4 * U); ctx.fill(); ctx.stroke(); ctx.shadowColor = "transparent";
+    // Prominent dark flint strike spine facing upward (−y)
+    ctx.fillStyle = "#26292e"; ctx.beginPath(); ctx.roundRect(-w / 2 + 2, -h / 2, w - 4, h * 0.44, 3 * U); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,.32)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-w / 2 + 6, -h / 2 + 3); ctx.lineTo(w / 2 - 6, -h / 2 + 3); ctx.stroke();
+    // Leather lanyard loop at top grip end (−x)
+    ctx.strokeStyle = "#8a5a32"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(-w / 2 - 4 * U, 0, 6 * U, 1.1, 5.2); ctx.stroke();
+  } else if (it.kind === "machete") { // Survivor machete: wrapped grip left, broad curved steel blade right
+    ctx.fillStyle = "#5c3b20"; ctx.beginPath(); ctx.roundRect(-w / 2, -h * 0.4, w * 0.34, h * 0.8, 5 * U); ctx.fill(); ctx.stroke(); ctx.shadowColor = "transparent";
+    ctx.strokeStyle = "rgba(20,12,6,.45)"; ctx.lineWidth = 1.2;
+    for (let i = 1; i <= 3; i++) { const rx = -w / 2 + (w * 0.34 * i) / 4; ctx.beginPath(); ctx.moveTo(rx, -h * 0.36); ctx.lineTo(rx, h * 0.36); ctx.stroke(); }
+    const bg2 = ctx.createLinearGradient(0, -h / 2, 0, h / 2); bg2.addColorStop(0, "#dde2e7"); bg2.addColorStop(1, "#9aa2ab");
+    ctx.fillStyle = bg2; ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 + w * 0.34, -h * 0.32);
+    ctx.lineTo(w / 2 - 12 * U, -h * 0.46);
+    ctx.quadraticCurveTo(w / 2 + 2 * U, -h * 0.25, w / 2, h * 0.22);
+    ctx.lineTo(w / 2 - 16 * U, h * 0.44);
+    ctx.lineTo(-w / 2 + w * 0.34, h * 0.36);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-w / 2 + w * 0.38, -h * 0.22); ctx.lineTo(w / 2 - 14 * U, -h * 0.32); ctx.stroke();
   } else drawStick(it.st, 0, 0, 0, 1, false);
   ctx.restore();
 }
-function nextTool() { // the tool to use now pulses
-  const k = f.phase === "shave" ? (items.some((o) => o.kind === "block" && o.placed && o.gone == null) ? "scraper" : "block")
-    : f.phase === "spark" ? (items.some((o) => o.kind === "rod" && o.placed && o.gone == null) ? "striker" : "rod") : null;
+function nextTool() { // pulse the item to grab right now
+  const k = f.phase === "shave" ? (items.some((o) => o.kind === "block" && o.placed && o.gone == null) ? "machete" : "block")
+    : f.phase === "spark" ? "machete" : null;
   return items.find((o) => o.kind === k && o.gone == null && !o.held);
 }
-function drawTarget(now) { // where the held block or rod goes: a dashed outline
+function drawTarget() { // dashed placement outline while dragging the magnesium block to the nest
   const it = held?.it;
-  if (!it || (it.kind !== "block" && it.kind !== "rod")) return;
-  ctx.save(); ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(255,251,230,.9)"; ctx.lineWidth = 2;
-  if (it.kind === "block") { ctx.beginPath(); ctx.roundRect(L.block.x - L.block.w / 2, L.block.y - L.block.h / 2, L.block.w, L.block.h, 4 * U); ctx.stroke(); }
-  else { ctx.lineWidth = 8 * U; ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.moveTo(L.rod.top.x, L.rod.top.y); ctx.lineTo(L.rod.tip.x, L.rod.tip.y); ctx.stroke(); }
+  if (!it || it.kind !== "block") return;
+  ctx.save(); ctx.translate(L.block.x, L.block.y); ctx.rotate(L.block.ang);
+  ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(255,245,210,.9)"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(-L.block.w / 2, -L.block.h / 2, L.block.w, L.block.h, 4 * U); ctx.stroke();
   ctx.restore();
 }
-function drawMeter() { // one bar between the scene and the tray: what this step is building up
-  const y = L.meterY, x = W * 0.3, w = W * 0.62, h = 12 * U;
+function drawMeter() { // one bar between your fire station and the small table
+  const y = L.meterY, x = W * 0.29, w = W * 0.63, h = 12 * U;
   let label = "", fill = 0, mark = null;
   if (f.phase === "shave") { label = "SHAVINGS"; fill = f.shavings; mark = SHAVE_MIN; }
   else if (f.phase === "blow") { label = "EMBER"; fill = f.glow; }
   else if (f.phase === "build" || f.phase === "won") { label = "FIRE"; fill = Math.min(1, f.heat / ROPE_H); }
-  ctx.font = `700 ${12 * U}px Futura, sans-serif`; ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  ctx.font = `700 ${11.5 * U}px Futura, sans-serif`; ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
   const text = f.phase === "spark" ? "SPEED" : label;
   ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.strokeText(text, x - 8 * U, y); ctx.fillStyle = "#fffbe6"; ctx.fillText(text, x - 8 * U, y);
-  ctx.fillStyle = "rgba(43,36,24,.55)"; ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x, y - h / 2, w, h, h / 2); ctx.fill(); ctx.stroke();
-  if (f.phase === "spark") { // speed zones on a log scale, and the last stroke's needle
+  ctx.fillStyle = "rgba(18,13,9,.72)"; ctx.strokeStyle = "#5c4a38"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.roundRect(x, y - h / 2, w, h, h / 2); ctx.fill(); ctx.stroke();
+  if (f.phase === "spark") {
     const pos = (v) => clamp(Math.log(v / 1) / Math.log(15), 0, 1) * w;
-    ctx.fillStyle = "#9b9284"; ctx.fillRect(x + 2, y - h / 2 + 2, pos(V_SLOW) - 2, h - 4);
+    ctx.fillStyle = "#7a7268"; ctx.fillRect(x + 2, y - h / 2 + 2, pos(V_SLOW) - 2, h - 4);
     ctx.fillStyle = "#4f9a4a"; ctx.fillRect(x + pos(V_SLOW), y - h / 2 + 2, pos(V_FAST) - pos(V_SLOW), h - 4);
     ctx.fillStyle = "#c8372d"; ctx.fillRect(x + pos(V_FAST), y - h / 2 + 2, w - pos(V_FAST) - 2, h - 4);
     ctx.font = `600 ${9 * U}px Futura, sans-serif`; ctx.textAlign = "center"; ctx.fillStyle = "#fffbe6";
@@ -643,29 +837,29 @@ function drawMeter() { // one bar between the scene and the tray: what this step
   }
   const col = f.phase === "shave" ? "#e8e6df" : f.phase === "blow" ? "#ff9a3a" : f.smother ? "#8a8278" : "#f4a43a";
   if (fill > 0.01) { ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(x + 2, y - h / 2 + 2, Math.max(h - 4, (w - 4) * fill), h - 4, (h - 4) / 2); ctx.fill(); }
-  if (mark != null) { ctx.fillStyle = INK; ctx.fillRect(x + w * mark - 1, y - h / 2 - 3, 2, h + 6); }
-  if (f.phase === "build" || f.phase === "won") { ctx.font = `600 ${10 * U}px Futura, sans-serif`; ctx.textAlign = "right"; ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.strokeText("ROPE", x + w - 6 * U, y - h - 2 * U); ctx.fillText("ROPE", x + w - 6 * U, y - h - 2 * U); }
+  if (mark != null) { ctx.fillStyle = "#fffbe6"; ctx.fillRect(x + w * mark - 1, y - h / 2 - 3, 2, h + 6); }
+  if (f.phase === "build" || f.phase === "won") { ctx.font = `600 ${10 * U}px Futura, sans-serif`; ctx.textAlign = "right"; ctx.fillStyle = "#fffbe6"; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.strokeText("ROPE", x + w - 4 * U, y - h - 2 * U); ctx.fillText("ROPE", x + w - 4 * U, y - h - 2 * U); }
 }
 function drawMsg(now) {
   if (!msg) return;
   const u = now - msg.at, a = clamp(Math.min(u / 0.1, (1.3 - u) / 0.3), 0, 1);
   if (a <= 0) return;
-  ctx.globalAlpha = a; ctx.font = `700 ${22 * U * (0.8 + 0.2 * Math.min(1, u / 0.1))}px Futura, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  ctx.globalAlpha = a; ctx.font = `700 ${21 * U * (0.8 + 0.2 * Math.min(1, u / 0.1))}px Futura, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
   ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.strokeText(msg.text, msg.x, msg.y - u * 12); ctx.fillStyle = msg.color; ctx.fillText(msg.text, msg.x, msg.y - u * 12);
   ctx.globalAlpha = 1;
 }
 let frameDt = 0;
 function draw() {
   const now = performance.now() / 1000;
-  ctx.drawImage(beach(), 0, 0, W, H);
-  waves(now);
-  drawNest(now); drawFire(now); drawStones(); drawPostsAndRope(now);
+  ctx.drawImage(tribalBg(), 0, 0, W, H);
+  drawTribalLights(now);
+  drawNest(); drawFire(now); drawStones(); drawPostsAndRope();
   for (const it of items) if (it.placed && !it.held) drawItem(it, now);
   drawParticles(frameDt);
-  drawTray(); drawMeter();
+  drawTable(); drawMeter();
   const nt = phase === "play" && !held && nextTool();
-  if (nt && now > nt.born + 0.35) { const p = 0.5 + 0.5 * Math.sin(now * 5), [w, h] = size(nt); ctx.save(); ctx.translate(nt.x, nt.y); ctx.rotate(nt.ang); ctx.strokeStyle = `rgba(232,185,35,${0.5 + 0.5 * p})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(-w / 2 - 8 - 3 * p, -h / 2 - 8 - 3 * p, w + 16 + 6 * p, h + 16 + 6 * p, 8); ctx.stroke(); ctx.restore(); }
-  drawTarget(now);
+  if (nt && now > nt.born + 0.35) { const p = 0.5 + 0.5 * Math.sin(now * 5), [w, h] = size(nt); ctx.save(); ctx.translate(nt.x, nt.y); ctx.rotate(nt.ang); ctx.strokeStyle = `rgba(255,205,75,${0.55 + 0.45 * p})`; ctx.lineWidth = 2.8; ctx.beginPath(); ctx.roundRect(-w / 2 - 7 - 3 * p, -h / 2 - 7 - 3 * p, w + 14 + 6 * p, h + 14 + 6 * p, 8); ctx.stroke(); ctx.restore(); }
+  drawTarget();
   for (const it of items) if (!it.placed && !it.held) drawItem(it, now);
   if (held) drawItem(held.it, now);
   drawMsg(now);
@@ -679,26 +873,36 @@ function frame(now) {
   if (phase === "play") {
     hud();
     const t = phaseTip(); if (t !== tip) $("tip").textContent = tip = t;
-    show("blow", !motionSeen && (f.phase === "blow" || f.phase === "build"));
+    const showBlow = !motionSeen && (f.phase === "blow" || f.phase === "build");
+    show("blow", showBlow);
+    $("blow").classList.toggle("corner", f.phase === "build");
   }
   draw();
   requestAnimationFrame(frame);
 }
 
-// ---- start: iOS asks for motion access on a tap (as in Hold the Line); without it, the Blow button stands in ----
+// ---- start: iOS asks for motion access on a tap; without it, the Blow button stands in ----
 async function wake() { try { await navigator.wakeLock?.request("screen"); } catch {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && phase !== "intro") wake(); });
 $("go").onclick = async () => {
-  try { await window.DeviceMotionEvent?.requestPermission?.(); } catch {} // denied: the Blow button shows instead
+  sfx.unlock();
+  try { await window.DeviceMotionEvent?.requestPermission?.(); } catch {}
   screen.orientation?.lock?.("portrait").catch(() => {});
   wake(); show("intro", false); show("tip", true); restart();
 };
-for (const id of ["again", "restart"]) $(id).onclick = () => restart();
-$("next").onclick = () => toSpark();
+for (const id of ["again", "restart"]) $(id).onclick = () => { sfx.unlock(); restart(); };
+$("next").onclick = () => { sfx.unlock(); toSpark(); };
+$("sound").onclick = () => {
+  sfx.unlock();
+  const m = sfx.toggle();
+  $("sound").textContent = m ? "Muted" : "SFX";
+  $("sound").classList.toggle("muted", m);
+  $("sound").setAttribute("aria-pressed", String(!m));
+};
 if (DEBUG) window.__fm = { // tests and screenshots: the state, and shortcuts into any step
   state: () => ({ phase, fire: f.phase, t: f.t, shavings: f.shavings, glow: f.glow, heat: f.heat, rope: f.rope, outs: f.outs, sticks: f.sticks.length, tray: f.tray.length, smother: f.smother, tip, held: !!held, items: items.filter((it) => it.gone == null).map((it) => ({ kind: it.kind, x: it.x, y: it.y, placed: it.placed, onFire: !!it.onFire })) }),
   layout: () => L, air: (v) => { fakeAir = v; }, set: (o) => Object.assign(f, o), enter: (p) => { f.phase = p; if (p === "blow" && !f.glow) f.glow = EMBER0; if (p === "build" && !f.heat) f.heat = HEAT0; enter(p); },
-  feed: (d) => { const st = f.tray.find((s) => s.d === d) ?? f.tray[0]; const it = items.find((o) => o.st === st); if (!st || !it) return false; addStick(f, st); it.onFire = { ang: (f.sticks.length % 2 ? 1 : -1) * 0.45, dx: (f.sticks.length % 3 - 1) * 12 * U, lift: Math.min(5, f.sticks.length - 1) }; return true; },
+  feed: (d) => { const st = f.tray.find((s) => s.d === d) ?? f.tray[0]; const it = items.find((o) => o.st === st); if (!st || !it) return false; addStick(f, st); it.onFire = placeOnTeepee(st); return true; },
 };
 resize(); hud(); requestAnimationFrame(frame);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
