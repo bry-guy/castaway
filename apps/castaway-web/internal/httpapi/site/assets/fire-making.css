@@ -7,6 +7,6 @@
 .pop.long { font-size: 1.25rem; white-space: normal; width: 90vw; text-align: center; }
 #next { position: fixed; z-index: 2; left: 28%; top: 89.5%; transform: translate(-50%, -50%); margin: 0; padding: .55rem .95rem; font-size: .86rem; white-space: nowrap; }
 #next:active { transform: translate(calc(-50% + 2px), calc(-50% + 2px)); }
-#blow { position: fixed; z-index: 2; left: 50%; top: 89.5%; transform: translate(-50%, -50%); margin: 0; padding: .55rem 1.1rem; font-size: .86rem; white-space: nowrap; touch-action: none; }
+#blow { position: fixed; z-index: 2; left: 30%; top: 89.5%; transform: translate(-50%, -50%); margin: 0; padding: .55rem 1.0rem; font-size: .86rem; white-space: nowrap; touch-action: none; }
 #blow.corner { left: 17%; top: 69%; padding: .38rem .72rem; font-size: .74rem; }
 #blow:active { transform: translate(calc(-50% + 2px), calc(-50% + 2px)); }
