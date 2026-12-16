@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#1f3a24">
+<meta name="theme-color" content="#101522">
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -16,18 +16,18 @@
 </head>
 <body>
 <canvas id="c" aria-label="Fire Making"></canvas>
-<div class="hud"><span>TIME <b id="time">0:00.0</b></span><span><b id="step">1/4 Shavings</b></span><button id="restart" class="quiet" type="button">Restart</button></div>
+<div class="hud"><span>TIME <b id="time">0:00.0</b></span><span><b id="step">1/4 Shavings</b></span><span class="hud-btns"><button id="sound" class="quiet" type="button" aria-pressed="true">Sound</button><button id="restart" class="quiet" type="button">Restart</button></span></div>
 <div class="tip hidden" id="tip" role="status"></div>
 <div class="pop" id="pop"></div>
-<button id="next" class="primary hidden" type="button">Strike now</button>
+<button id="next" class="primary hidden" type="button">Strike flint</button>
 <button id="blow" class="primary hidden" type="button">Hold to blow</button>
 <div class="turn">Turn your phone upright</div>
 <div class="overlay" id="intro">
   <div class="card">
-    <p class="eyebrow">Admin prototype</p>
+    <p class="eyebrow">Tribal Council · Prototype</p>
     <h1>Fire Making</h1>
-    <p>Build a fire high enough to burn through the rope above the pit. Scrape magnesium onto the tinder, strike the flint at a steady speed to catch a spark, fan your phone gently to grow the ember, then feed thin sticks before thick ones.</p>
-    <p class="flat"><b>Hold your phone upright</b> in portrait mode.</p>
+    <p>Build a fire high enough to burn through the rope above your station. Shave magnesium into the coconut husk with your machete, flip to the flint edge and drag the machete down at a steady speed to spark it, fan your phone gently to grow the ember, then stack thin wood before thick logs.</p>
+    <p class="flat"><b>Hold your phone upright</b> in portrait mode. If the fire dies, you start over.</p>
     <p class="muted">Not scored; nothing is saved but your best time on this phone.</p>
     <button id="go" class="primary" type="button">Let's go</button>
   </div>
