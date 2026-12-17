@@ -231,6 +231,7 @@ func (s *Server) listScheduledGames(c *gin.Context) {
 			UNION ALL SELECT 'tilt_table', public_id, episode_number, opens_at, cutoff_at, instance_id, resolved_at IS NOT NULL FROM tilt_games
 			UNION ALL SELECT 'stack_em_up', public_id, episode_number, opens_at, cutoff_at, instance_id, resolved_at IS NOT NULL FROM stack_games
 			UNION ALL SELECT 'hold_the_line', public_id, episode_number, opens_at, cutoff_at, instance_id, resolved_at IS NOT NULL FROM hold_games
+			UNION ALL SELECT 'fire_making', public_id, episode_number, opens_at, cutoff_at, instance_id, resolved_at IS NOT NULL FROM fire_games
 		) g JOIN instances i ON i.id = g.instance_id WHERE i.public_id = $1 ORDER BY g.episode_number, g.type`, toPGUUID(instanceID))
 	if err != nil {
 		writeAnnouncementError(c, err)
