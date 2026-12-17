@@ -317,12 +317,12 @@ func (s *Server) insideTrackPage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !data.Allowed {
-		renderSite(c, "home.html", data)
+	if c.Param("gameID") == "" && c.Query("practice") == "1" { // free play: unscored board for any signed-in user
+		s.serveTrackBoard(c, "")
 		return
 	}
-	if c.Param("gameID") == "" && c.Query("practice") == "1" { // free play: an unscored board for every player, even while a game is open
-		s.serveTrackBoard(c, "")
+	if !data.Allowed {
+		renderSite(c, "home.html", data)
 		return
 	}
 	ctx := c.Request.Context()

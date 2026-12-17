@@ -365,10 +365,6 @@ func (s *Server) fireMakingPage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !data.Allowed {
-		renderSite(c, "home.html", data)
-		return
-	}
 	ctx := c.Request.Context()
 	if c.Param("gameID") == "" && c.Query("practice") == "1" {
 		free, err := data.Admin, error(nil)
@@ -383,6 +379,10 @@ func (s *Server) fireMakingPage(c *gin.Context) {
 			s.serveFireBoard(c, "")
 			return
 		}
+	}
+	if !data.Allowed {
+		renderSite(c, "home.html", data)
+		return
 	}
 	view, dbID, err := s.loadFire(c)
 	if errors.Is(err, errScrambleNotFound) {

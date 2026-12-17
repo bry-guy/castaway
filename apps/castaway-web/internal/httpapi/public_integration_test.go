@@ -185,11 +185,20 @@ func TestPublicListener(t *testing.T) {
 	adminCookie := sessionOf(login("/auth/login", admin))
 	want(serve("POST", "/api/instances/"+instanceID+"/tribe-challenges", map[string]string{"Origin": "https://evil.example"}, adminCookie), 403)
 
-	// Strangers can sign in but only request access; probst login refuses them.
+	// Strangers can sign in, request access, and play unscored free-play games; probst login refuses them.
 	strangerCookie := sessionOf(login("/auth/login", stranger))
 	want(serve("GET", leaderboard, nil, strangerCookie), 403)
-	if h := serve("GET", "/", nil, strangerCookie); !strings.Contains(h.Body.String(), "Request access") {
+	if h := serve("GET", "/", nil, strangerCookie); !strings.Contains(h.Body.String(), "Request access") || !strings.Contains(h.Body.String(), `href="/games"`) {
 		t.Fatalf("stranger home: %s", h.Body)
+	}
+	if g := serve("GET", "/games", nil, strangerCookie); g.Code != 200 || !strings.Contains(g.Body.String(), "Free play") || strings.Contains(g.Body.String(), "<h2>Season") {
+		t.Fatalf("stranger games: %d %s", g.Code, g.Body)
+	}
+	if b := serve("GET", "/games/inside-track?practice=1", nil, strangerCookie); b.Code != 200 || !strings.Contains(b.Body.String(), "inside-track.js") || strings.Contains(b.Body.String(), "data-action") {
+		t.Fatalf("stranger free play: %d %s", b.Code, b.Body)
+	}
+	if b := serve("GET", "/games/inside-track", nil, strangerCookie); b.Code != 200 || !strings.Contains(b.Body.String(), "Request access") {
+		t.Fatalf("stranger non-practice game: %d %s", b.Code, b.Body)
 	}
 	want(serve("POST", "/access-request", map[string]string{"Origin": base}, strangerCookie), 303)
 	if h := serve("GET", "/", nil, strangerCookie); !strings.Contains(h.Body.String(), "Access requested") {
@@ -213,18 +222,24 @@ func TestPublicListener(t *testing.T) {
 		t.Fatalf("stranger cli login: %s", loc)
 	}
 
-	// A viewer sees scores, seasons and players, but no games and no API.
+	// A viewer sees scores, seasons, players and free play, but no season games and no API.
 	want(serve("POST", "/access-request", map[string]string{"Origin": base}, strangerCookie), 303)
 	viewers := "/instances/" + instanceID + "/viewers"
 	want(wordleServe(internal, "POST", viewers, `{"discord_user_id":"`+stranger+`"}`, "svc", player), 403)
 	want(wordleServe(internal, "POST", viewers, `{"discord_user_id":"`+stranger+`"}`, "svc", admin), 200)
-	if b := serve("GET", "/", nil, strangerCookie).Body.String(); !strings.Contains(b, "<h1>Scores</h1>") || strings.Contains(b, "Request access") || strings.Contains(b, `href="/games"`) {
+	if b := serve("GET", "/", nil, strangerCookie).Body.String(); !strings.Contains(b, "<h1>Scores</h1>") || strings.Contains(b, "Request access") || !strings.Contains(b, `href="/games"`) {
 		t.Fatalf("viewer home: %s", b)
 	}
 	if list := serve("GET", "/api/access-requests", nil, adminCookie); strings.Contains(list.Body.String(), stranger) {
 		t.Fatalf("viewer request not cleared: %s", list.Body)
 	}
 	want(serve("GET", "/seasons", nil, strangerCookie), 200)
-	want(serve("GET", "/games", nil, strangerCookie), 302)
+	if g := serve("GET", "/games", nil, strangerCookie); g.Code != 200 || !strings.Contains(g.Body.String(), "Free play") || strings.Contains(g.Body.String(), "<h2>Season") {
+		t.Fatalf("viewer games: %d %s", g.Code, g.Body)
+	}
+	if b := serve("GET", "/games/inside-track?practice=1", nil, strangerCookie); b.Code != 200 || !strings.Contains(b.Body.String(), "inside-track.js") || strings.Contains(b.Body.String(), "data-action") {
+		t.Fatalf("viewer free play: %d %s", b.Code, b.Body)
+	}
+	want(serve("GET", "/games/champion", nil, strangerCookie), 302)
 	want(serve("GET", leaderboard, nil, strangerCookie), 403)
 }

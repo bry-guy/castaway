@@ -673,13 +673,32 @@ func (s *Server) resolveCastawordleGame(ctx context.Context, game db.GetCastawor
 }
 
 // gamesPage lists a season's games by episode: the current season, or a past league season with ?season=.
+// Signed-in users who aren't linked to a season still see the Free play section.
 func (s *Server) gamesPage(c *gin.Context) {
 	data, ok := s.siteData(c)
 	if !ok {
 		return
 	}
 	if !data.Allowed {
-		renderSite(c, "home.html", data)
+		ctx := c.Request.Context()
+		var err error
+		if data.TiltFreePlay, err = s.tiltFreePlay(ctx); err != nil {
+			castawordleError(c, err)
+			return
+		}
+		if data.StackFreePlay, err = s.stackFreePlay(ctx); err != nil {
+			castawordleError(c, err)
+			return
+		}
+		if data.HoldFreePlay, err = s.holdFreePlay(ctx); err != nil {
+			castawordleError(c, err)
+			return
+		}
+		if data.FireFreePlay, err = s.fireFreePlay(ctx); err != nil {
+			castawordleError(c, err)
+			return
+		}
+		renderSite(c, "games.html", data)
 		return
 	}
 	id, err := uuid.Parse(s.public.InstanceID)
