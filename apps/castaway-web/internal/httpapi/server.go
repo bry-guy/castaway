@@ -221,6 +221,8 @@ func (s *Server) registerAPI(protected *gin.RouterGroup) {
 	protected.POST("/stack-games/:gameID/resolve", s.resolveStackGameRequest)
 	protected.POST("/instances/:instanceID/hold-games", s.createHoldGame)
 	protected.POST("/hold-games/:gameID/resolve", s.resolveHoldGameRequest)
+	protected.POST("/instances/:instanceID/fire-games", s.createFireGame)
+	protected.POST("/fire-games/:gameID/resolve", s.resolveFireGameRequest)
 	protected.POST("/activities/:activityID/wordle-rounds", s.createWordleRound)
 	protected.GET("/wordle-rounds/:roundID", s.getWordleRound)
 	protected.PUT("/wordle-rounds/:roundID/participants/:participantID", s.putWordleParticipant)

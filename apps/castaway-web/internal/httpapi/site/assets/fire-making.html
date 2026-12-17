@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <title>Fire Making · Castaway</title>
 <link rel="stylesheet" href="/assets/tilt-table.css?v=5">
@@ -24,11 +25,11 @@
 <div class="turn">Turn your phone upright</div>
 <div class="overlay" id="intro">
   <div class="card">
-    <p class="eyebrow">Tribal Council · Prototype</p>
+    <p class="eyebrow" id="eyebrow">Tribal Council · Free play</p>
     <h1>Fire Making</h1>
-    <p>Build a fire high enough to burn through the rope above your station. Shave magnesium into the coconut husk with your machete, flip to the flint edge and drag the machete down at a steady speed to spark it, fan your phone gently to grow the ember, then stack thin wood before thick logs.</p>
+    <p id="how">Build a fire high enough to burn through the rope above your station. Shave magnesium into the coconut husk with your machete, flip to the flint edge and drag the machete down at a steady speed to spark it, fan your phone gently to grow the ember, then stack thin wood before thick logs.</p>
     <p class="flat"><b>Hold your phone upright</b> in portrait mode. If the fire dies, you start over.</p>
-    <p class="muted">Not scored; nothing is saved but your best time on this phone.</p>
+    <p class="muted" id="hint">Not scored; nothing is saved but your best time on this phone.</p>
     <button id="go" class="primary" type="button">Let's go</button>
   </div>
 </div>
