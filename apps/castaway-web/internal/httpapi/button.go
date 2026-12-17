@@ -272,6 +272,9 @@ func (s *Server) ResolveDueGames(ctx context.Context) error {
 	if err := s.resolveDueHoldGames(ctx); err != nil {
 		return err
 	}
+	if err := s.resolveDueFireGames(ctx); err != nil {
+		return err
+	}
 	return s.resolveDueCastawordleGames(ctx)
 }
 
@@ -324,6 +327,9 @@ func (s *Server) RunButtonResolver(ctx context.Context) {
 		}
 		if err := s.resolveDueHoldGames(ctx); err != nil && ctx.Err() == nil {
 			requestLogger.Error("resolve hold the line games", "error", err)
+		}
+		if err := s.resolveDueFireGames(ctx); err != nil && ctx.Err() == nil {
+			requestLogger.Error("resolve fire making games", "error", err)
 		}
 		if err := s.resolveDueCastawordleGames(ctx); err != nil && ctx.Err() == nil {
 			requestLogger.Error("resolve castawordle games", "error", err)
