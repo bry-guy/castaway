@@ -58,6 +58,9 @@ type gameResult struct {
 	// hold_the_line (Place, PlacePoints and TimeMS, the best run, are shared with tilt_table; longest +3, second +2)
 	Runs       int `json:"runs"`
 	LongPoints int `json:"long_points"` // +1 for a best over 15 s
+	// fire_making (Place, PlacePoints, Finished and TimeMS are shared with tilt_table)
+	Stage int `json:"stage"` // furthest stage reached (1–5)
+	Outs  int `json:"outs"`  // fire-outs during the run
 	// castawordle
 	Guesses int  `json:"guesses"`
 	Solved  bool `json:"solved"`
@@ -276,6 +279,26 @@ func (s *Server) gameResults(ctx context.Context, instanceID uuid.UUID, episode 
 				PlacePoints: r.PlacePoints, TimeMS: r.TimeMS, Runs: r.Runs, LongPoints: r.LongPoints})
 		}
 		return "hold_the_line", out, []tribeResult{}, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, nil, err
+	}
+
+	err = s.pool.QueryRow(ctx, `SELECT g.id, g.resolved_at FROM fire_games g JOIN instances i ON i.id = g.instance_id
+		WHERE i.public_id = $1 AND g.episode_number = $2`, toPGUUID(instanceID), episode).Scan(&id, &resolved)
+	if err == nil {
+		if resolved == nil {
+			return "", nil, nil, errGameNotScored
+		}
+		players, err := loadFirePlayers(ctx, s.pool, id)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		out := []gameResult{}
+		for _, r := range fireResults(players) {
+			out = append(out, gameResult{Name: r.Name, Tribe: r.Tribe, TribeEmoji: emoji[r.Tribe], Place: r.Place, Points: r.Points,
+				PlacePoints: r.PlacePoints, Finished: r.Finished, TimeMS: r.TimeMS, Stage: r.Best, Outs: r.Outs})
+		}
+		return "fire_making", out, []tribeResult{}, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return "", nil, nil, err
 	}
