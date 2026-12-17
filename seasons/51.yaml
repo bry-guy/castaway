@@ -66,8 +66,8 @@ weeks:
   10: {game: none}   # Pick Your Champion (reopened; see scoring.champion) is the week's game
   11: {game: {type: hold_the_line}}   # Hold the Line, created after the Dec 2 episode by `season apply --week 11` (opens_at Wed Dec 2 8:00pm, so it's open as soon as it's created): +3 longest, +2 second, +1 over 15 s
   12: {game: TBD}
-  13: # finale: last game is the finale event; final scores the following Wednesday
-    game: {type: event, name: TBD, tbd: true}   # e.g. finale bingo — one simple thing
+  13: # finale: last game is Fire Making; final scores the following Wednesday
+    game: {type: fire_making}   # Fire Making: +1 burning the rope, fastest +3, second +2; one timed run, no practice
     scores_post: {template: final, at: "+7d 20:00"}
 
 # ── One-offs ─────────────────────────────────────────────────────────────────────────────────────────

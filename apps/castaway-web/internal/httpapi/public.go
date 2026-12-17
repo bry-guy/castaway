@@ -119,6 +119,8 @@ func (s *Server) PublicRouter() *gin.Engine {
 	pages.GET("/games/hold-the-line/:gameID", s.holdPage)
 	pages.POST("/games/hold-the-line/:gameID/progress", s.requireSameOrigin(), s.holdProgress)
 	pages.GET("/games/fire-making", s.fireMakingPage)
+	pages.GET("/games/fire-making/:gameID", s.fireMakingPage)
+	pages.POST("/games/fire-making/:gameID/progress", s.requireSameOrigin(), s.fireMakingProgress)
 	pages.GET("/games/free-the-block", s.freeTheBlockPage)
 	pages.GET("/games/free-the-block/:gameID", s.freeTheBlockPage)
 	pages.POST("/games/free-the-block/:gameID/progress", s.requireSameOrigin(), s.freeTheBlockProgress)

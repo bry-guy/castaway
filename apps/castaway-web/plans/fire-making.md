@@ -1,17 +1,28 @@
-# Fire Making (admin-only prototype)
+# Fire Making
 
 Status: done
 
 ## Goal
 
-A portrait-only, first-person Survivor-style fire-building prototype for Bryan to playtest on his phone before making
-it Season 51's week 12 scored game. Client-only, unscored, no database migration, no probst or season-file changes.
+A portrait-only, first-person Survivor-style fire-building game for phones, serving as Season 51's Episode 13 finale
+scored game (`+1` for burning the rope, `+3` fastest, `+2` second fastest; one timed run with no pre-game practice;
+free play opens once a game closes, and is always available to admins).
 
 ## Scope
 
-- `GET /games/fire-making` (admin-only; 404 for everyone else): standalone portrait game page served with
-  `Cache-Control: no-store` and a content-hash `?v=<fireBuild>` query string on `fire-making.js` and `fire-making.css`.
-- Admin-only "Test Fire Making" panel on `/games` linking to `/games/fire-making`.
+- Database migration `050_fire_making.sql` (`fire_games`, `fire_plays`), admin API (`POST /instances/:id/fire-games`,
+  `POST /fire-games/:id/resolve`), progress endpoint (`POST /games/fire-making/:gameID/progress`), results in
+  `GET /instances/:id/game-results/:episode`, `/scheduled-games`, `/games` hub, player profiles, automatic cutoff
+  resolution, and `probst` (`seasons/51.yaml` week 13, `games/fire_making.md`, `next-game.md`).
+- `GET /games/fire-making` and `GET /games/fire-making/:gameID`: serves the standalone portrait board while the game is
+  open and the player hasn't finished (with `Cache-Control: no-store`, `?v=<fireBuild>`, and server-clock resume
+  attributes on reload), otherwise renders `site/fire_making.html` with the player's run and (after close) results.
+  Free play (`?practice=1`) is open to admins anytime and to all players once a game closes.
+- Phones-only gate (`pointer: coarse` + `DeviceMotionEvent` + motion permission/sensor check); desktop `Hold to blow`
+  and `Space` fallback are disabled on scored runs (available only with `?debug`). No `Restart` button during scored
+  runs; the server keeps the clock from start until the rope burns through (reloads reset to Shavings while the clock
+  keeps running).
+- Admin "Test Fire Making" panel on `/games` linking to `/games/fire-making?practice=1`.
 - Assets under `internal/httpapi/site/assets/fire-making.{html,js,css}`, reusing Tilt Table's card/HUD/stamp styles,
   Stack 'Em Up's portrait lock ("Turn your phone upright" in landscape), and iOS `DeviceMotionEvent.requestPermission()`
   flow, set at Survivor Tribal Council at night (thatched tiki pavilion, carved pillars, curved benches, central fire
