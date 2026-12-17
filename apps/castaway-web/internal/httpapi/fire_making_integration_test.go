@@ -41,6 +41,10 @@ func TestFireMaking(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	outsiderHash := sha256.Sum256([]byte("outsider-fire"))
+	if _, err := pool.Exec(ctx, `INSERT INTO web_sessions (token_hash, discord_user_id, discord_username, kind, expires_at) VALUES ($1,'outsider','outsider','browser',$2)`, outsiderHash[:], now.AddDate(0, 1, 0)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := q.CreateInstanceAdmin(ctx, db.CreateInstanceAdminParams{InstanceID: instance.ID, DiscordUserID: "admin"}); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +104,14 @@ func TestFireMaking(t *testing.T) {
 	if hub := serve("GET", "/games", "", "fast", 200); !strings.Contains(hub, gameURL) || strings.Contains(hub, "/games/fire-making?practice=1") {
 		t.Fatal("game must be listed on /games, free play not yet")
 	}
+	// Signed-in non-member sees Free play (without Fire Making while open) and cannot practice or post progress.
+	if hub := serve("GET", "/games", "", "outsider", 200); !strings.Contains(hub, "Free play") || strings.Contains(hub, gameURL) || strings.Contains(hub, "/games/fire-making?practice=1") || strings.Contains(hub, "<h2>Season") {
+		t.Fatalf("outsider open /games: %s", hub)
+	}
+	if page := serve("GET", "/games/fire-making?practice=1", "", "outsider", 200); !strings.Contains(page, "Request access") || strings.Contains(page, "fire-making.js") {
+		t.Fatalf("outsider practice while open: %s", page)
+	}
+	progress("outsider", 1, 0, 409)
 
 	progress("fast", 5, 0, 409) // finish with no run on the clock
 	// fast: start at Shavings, reach Blow, fire-out back to Shavings, resume, then burn rope at 62.04s.
@@ -150,9 +162,18 @@ func TestFireMaking(t *testing.T) {
 	}
 	serve("POST", "/api/fire-games/"+game.ID+"/resolve", "", "admin", 200) // idempotent: no second award
 
-	// Closed: free play opens.
+	// Closed: free play opens to players and signed-in non-members alike.
 	if page := serve("GET", "/games/fire-making?practice=1", "", "fast", 200); !strings.Contains(page, "fire-making.js") || strings.Contains(page, "data-action") {
 		t.Fatalf("free play after close: %s", page)
+	}
+	if hub := serve("GET", "/games", "", "outsider", 200); !strings.Contains(hub, "/games/fire-making?practice=1") || strings.Contains(hub, gameURL) || strings.Contains(hub, "<h2>Season") {
+		t.Fatalf("outsider closed /games: %s", hub)
+	}
+	if page := serve("GET", "/games/fire-making?practice=1", "", "outsider", 200); !strings.Contains(page, "fire-making.js") || strings.Contains(page, "data-action") {
+		t.Fatalf("outsider free play after close: %s", page)
+	}
+	if page := serve("GET", gameURL, "", "outsider", 200); !strings.Contains(page, "Request access") || strings.Contains(page, "fire-making.js") {
+		t.Fatalf("outsider season game page: %s", page)
 	}
 	if hub := serve("GET", "/games", "", "fast", 200); !strings.Contains(hub, "/games/fire-making?practice=1") {
 		t.Fatal("free play not listed on /games after close")

@@ -361,10 +361,6 @@ func (s *Server) tiltTablePage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !data.Allowed {
-		renderSite(c, "home.html", data)
-		return
-	}
 	ctx := c.Request.Context()
 	if c.Param("gameID") == "" && c.Query("practice") == "1" {
 		free, err := data.Admin, error(nil)
@@ -379,6 +375,10 @@ func (s *Server) tiltTablePage(c *gin.Context) {
 			s.serveTiltBoard(c, "")
 			return
 		}
+	}
+	if !data.Allowed {
+		renderSite(c, "home.html", data)
+		return
 	}
 	view, dbID, err := s.loadTilt(c)
 	if errors.Is(err, errScrambleNotFound) {

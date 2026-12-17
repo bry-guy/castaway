@@ -336,10 +336,6 @@ func (s *Server) stackPage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !data.Allowed {
-		renderSite(c, "home.html", data)
-		return
-	}
 	ctx := c.Request.Context()
 	if c.Param("gameID") == "" && c.Query("practice") == "1" {
 		free, err := data.Admin, error(nil)
@@ -354,6 +350,10 @@ func (s *Server) stackPage(c *gin.Context) {
 			s.serveStackBoard(c, "")
 			return
 		}
+	}
+	if !data.Allowed {
+		renderSite(c, "home.html", data)
+		return
 	}
 	view, dbID, err := s.loadStack(c)
 	if errors.Is(err, errScrambleNotFound) {
