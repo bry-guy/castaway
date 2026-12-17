@@ -67,6 +67,12 @@ func TestGameSectionsRender(t *testing.T) {
 			{"name":"Cy","tribe_emoji":"🟣","points":1,"place":3,"long_points":1,"time_ms":15100,"runs":2},
 			{"name":"Di","tribe_emoji":"🟡","points":0,"place":4,"time_ms":3000,"runs":1}]}`,
 			[]string{"🪢 **Hold the Line**:", "🟣 Ann (+4) · 1:23.4 🥇 +3 ⏱️ +1\n🟡 Bo (+2) · 0:14.9 🥈 +2\n🟣 Cy (+1) · 0:15.1 ⏱️ +1"}},
+		"fire_making": {`{"players":[
+			{"name":"Ann","tribe_emoji":"🟣","points":4,"place":1,"place_points":3,"finished":true,"time_ms":62040,"stage":5},
+			{"name":"Bo","tribe_emoji":"🟡","points":3,"place":2,"place_points":2,"finished":true,"time_ms":83460,"stage":5,"outs":2},
+			{"name":"Cy","tribe_emoji":"🟣","points":1,"place":3,"finished":true,"time_ms":95100,"stage":5,"outs":1},
+			{"name":"Di","tribe_emoji":"🟡","points":0,"stage":4,"outs":2}]}`,
+			[]string{"🔥 **Fire Making**:", "🟣 Ann (+4) · 1:02.0 🥇 +3\n🟡 Bo (+3) · 1:23.4 🥈 +2\n🟣 Cy (+1) · 1:35.1"}},
 	}
 	for game, c := range cases {
 		var f seasonFile
