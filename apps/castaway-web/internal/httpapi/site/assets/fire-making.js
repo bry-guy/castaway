@@ -218,6 +218,8 @@ function fanTracker() {
 
 const DEG = Math.PI / 180;
 const Q = new URLSearchParams(location.search), DEBUG = Q.has("debug");
+const DATA = document.body.dataset, ACTION = DATA.action || "", RESUME = DATA.resume === "1";
+const PAGE_LOAD = performance.now();
 const $ = (id) => document.getElementById(id);
 const canvas = $("c"), ctx = canvas.getContext("2d");
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -481,7 +483,7 @@ function placeOnTeepee(st) {
 
 // ---- game state ----
 // phase (the page): intro, play, done. f.phase (the fire): shave, spark, blow, build, won.
-let f = newFire(1), phase = "intro", tip = "", msg = null, burst = 0;
+let f = newFire(1), phase = "intro", tip = "", msg = null, burst = 0, runStart = 0, runEnd = 0;
 const BEST_KEY = "fire-making-best";
 const best = () => +localStorage.getItem(BEST_KEY) || 0;
 const show = (id, on) => $(id).classList.toggle("hidden", !on);
@@ -491,12 +493,57 @@ function say(text, color = "#fffbe6", x = W / 2, y = L.nest.y - 90 * U) { msg = 
 const STEPS = { shave: 1, spark: 2, blow: 3, build: 4, won: 4 };
 const NAMES = { shave: "Shavings", spark: "Flint", blow: "Blow", build: "Build", won: "Fire!" };
 function hud() {
-  $("time").textContent = fmt(f.t * 1000);
+  const ms = ACTION
+    ? (phase === "play" ? performance.now() - runStart : phase === "done" ? runEnd - runStart : RESUME ? +DATA.elapsed || 0 : 0)
+    : f.t * 1000;
+  $("time").textContent = fmt(ms);
   $("step").textContent = `${STEPS[f.phase]}/4 ${NAMES[f.phase]}`;
+}
+let saving = null, pending = null;
+function saveNote(text) {
+  let el = $("savenote");
+  if (!el) { el = document.createElement("p"); el.id = "savenote"; el.setAttribute("role", "status");
+    el.style.cssText = "position:fixed;left:50%;bottom:12px;transform:translateX(-50%);margin:0;padding:6px 12px;border-radius:8px;background:#c8372d;color:#fff;font:600 14px sans-serif;z-index:50;max-width:90vw;text-align:center"; document.body.append(el); }
+  el.textContent = text; el.hidden = !text;
+}
+function save(body) {
+  if (!ACTION) return Promise.resolve(null);
+  pending = body;
+  return saving || (saving = (async () => {
+    let res = null;
+    for (let tries = 0; pending;) {
+      const sent = pending;
+      try {
+        const r = await fetch(ACTION + "/progress", { method: "POST", keepalive: true, redirect: "manual", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sent) });
+        if (r.ok) { res = await r.json(); tries = 0; if (pending === sent) pending = null; saveNote(""); continue; }
+        if (r.type === "opaqueredirect" || r.status === 401) { saveNote("Not saved: you're signed out. Sign in again in another tab, then keep playing."); }
+        else if (r.status === 409 || r.status === 400) { const e = await r.json().catch(() => ({})); saveNote(`Not saved: ${e.error || "the server refused this run"}. Reload the page.`); pending = null; break; }
+        else saveNote("Saving… (retrying)");
+      } catch { saveNote("Not saved yet: no connection. Retrying…"); }
+      await new Promise((ok) => setTimeout(ok, Math.min(8000, 500 * 2 ** tries++)));
+    }
+    saving = null;
+    return res;
+  })());
+}
+function report(finished = false) {
+  if (!ACTION) return Promise.resolve(null);
+  return save({ stage: finished ? 5 : STEPS[f.phase], outs: f.outs });
 }
 function restart() {
   f = newFire((Math.random() * 2 ** 32) >>> 0); items = []; particles = []; held = null; stroke = null; msg = null; burst = 0; lastSpeed = null;
   show("done", false); phase = "play"; enter("shave");
+}
+function startScored() {
+  f = newFire((Math.random() * 2 ** 32) >>> 0); items = []; particles = []; held = null; stroke = null; msg = null; burst = 0; lastSpeed = null;
+  if (RESUME) {
+    f.outs = (+DATA.outs || 0) + (+DATA.stage > 1 ? 1 : 0);
+    runStart = PAGE_LOAD - (+DATA.elapsed || 0);
+  } else {
+    runStart = performance.now();
+  }
+  show("done", false); phase = "play"; enter("shave");
+  if (RESUME) pop("Clock's running!");
 }
 // Strictly phased: each step retires previous items and pops only what you need now.
 function enter(p, why) {
@@ -524,17 +571,33 @@ function enter(p, why) {
     for (const st of f.tray) addItem("stick", slotFor(), 0, st);
   }
   hud();
+  if (phase === "play") report();
 }
 let stockSticks = false;
 function slotFor() { for (let i = 0; i < TRAY_STICKS; i++) if (!items.some((it) => it.kind === "stick" && it.gone == null && !it.onFire && it.slot === i)) return i; return 0; }
 function win() {
-  phase = "done"; burst = performance.now() / 1000; sfx.fan(0, 0); sfx.win(); navigator.vibrate?.([30, 50, 30, 50, 60]);
+  phase = "done"; runEnd = performance.now(); burst = runEnd / 1000; sfx.fan(0, 0); sfx.win(); navigator.vibrate?.([30, 50, 30, 50, 60]);
   hud(); show("tip", false); show("blow", false); show("next", false);
+  const row = $("stamps"); row.textContent = "";
+  if (ACTION) {
+    const saved = report(true);
+    let official = null;
+    saved.then((res) => { if (res?.time) { official = res.time; $("final").textContent = $("time").textContent = res.time; } });
+    Promise.all([saved, new Promise((ok) => setTimeout(ok, 1600))]).then(([res]) => {
+      const kept = !!res;
+      $("final").textContent = official ?? fmt(runEnd - runStart);
+      $("summary").textContent = !kept
+        ? "Not saved: see the note below, then reload."
+        : (f.outs ? `${f.outs} fire-out${f.outs > 1 ? "s" : ""}` : "No fire-outs") + ". Fastest +3 and second +2 when it closes.";
+      show("done", true);
+      if (kept) setTimeout(() => { const el = document.createElement("span"); el.className = "stamp"; el.textContent = "Done +1"; row.append(el); navigator.vibrate?.(25); }, 400);
+    });
+    return;
+  }
   const ms = Math.round(f.t * 1000), prev = best(), isBest = !prev || ms < prev;
   if (isBest) localStorage.setItem(BEST_KEY, ms);
   $("final").textContent = fmt(ms);
   $("summary").textContent = (f.outs ? `${f.outs} restart${f.outs > 1 ? "s" : ""}` : "No restarts") + (prev && !isBest ? ` · best ${fmt(prev)}` : "") + ". Not scored.";
-  const row = $("stamps"); row.textContent = "";
   setTimeout(() => { show("done", true); if (isBest) setTimeout(() => { const el = document.createElement("span"); el.className = "stamp ace"; el.textContent = "New best"; row.append(el); }, 400); }, 1600);
 }
 
@@ -657,10 +720,10 @@ addEventListener("devicemotion", (e) => {
   motionSeen = true; fan.push(z, e.timeStamp / 1000);
 });
 const air = () => (fakeAir != null ? fakeAir : keyBlow ? AIR_KEY : fan.strength(performance.now() / 1000));
-addEventListener("keydown", (e) => { if (e.code === "Space") { sfx.unlock(); keyBlow = true; e.preventDefault(); } });
+addEventListener("keydown", (e) => { if (e.code === "Space" && (!ACTION || DEBUG)) { sfx.unlock(); keyBlow = true; e.preventDefault(); } });
 addEventListener("keyup", (e) => { if (e.code === "Space") keyBlow = false; });
 for (const [ev, on] of [["pointerdown", true], ["pointerup", false], ["pointercancel", false], ["pointerleave", false]]) {
-  $("blow").addEventListener(ev, () => { if (on) sfx.unlock(); keyBlow = on; });
+  $("blow").addEventListener(ev, () => { if (ACTION && !DEBUG) return; if (on) sfx.unlock(); keyBlow = on; });
 }
 
 // ---- the step: the fire's model runs at 120 Hz while you play ----
@@ -1165,7 +1228,7 @@ function frame(now) {
   if (phase === "play") {
     hud();
     const t = phaseTip(); if (t !== tip) $("tip").textContent = tip = t;
-    const showBlow = !motionSeen && (f.phase === "blow" || (f.phase === "build" && smallness(f.heat) > 0.12));
+    const showBlow = DEBUG && !motionSeen && (f.phase === "blow" || (f.phase === "build" && smallness(f.heat) > 0.12));
     show("blow", showBlow);
     $("blow").classList.toggle("corner", f.phase === "build");
     const tSec = performance.now() / 1000;
@@ -1179,18 +1242,39 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// ---- start: iOS asks for motion access on a tap; without it, the Blow button stands in ----
+// ---- start: phones only. iOS asks for motion access on a tap; no motion events at all means no sensor. ----
+const phone = matchMedia("(pointer: coarse)").matches && "DeviceMotionEvent" in window;
+function noGo(text) { $("how").textContent = text; document.querySelector(".flat").style.display = "none"; $("hint").textContent = ""; $("go").classList.add("hidden"); }
 async function wake() { try { await navigator.wakeLock?.request("screen"); } catch {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && phase !== "intro") { wake(); sfx.unlock(); } });
 addEventListener("touchend", () => sfx.unlock(), { passive: true });
+if (!phone && !DEBUG) noGo("Fire Making needs a phone: you fan your phone to blow the ember into a flame. Open this page on your phone to play.");
 $("go").onclick = async () => {
   sfx.unlock();
-  try { await window.DeviceMotionEvent?.requestPermission?.(); } catch {}
-  sfx.unlock(); // iOS permission modal can interrupt AudioContext; resume once dismissed
+  if (!DEBUG) {
+    let answer = "";
+    try { answer = await window.DeviceMotionEvent?.requestPermission?.(); } catch { answer = "denied"; }
+    sfx.unlock(); // iOS permission modal can interrupt AudioContext; resume once dismissed
+    if (answer === "denied") return noGo("Fire Making needs motion access. On iPhone: Settings → Apps → Safari → Advanced → Website Data, delete this site, then reopen the game and tap Allow.");
+    const t = performance.now();
+    while (!motionSeen && performance.now() - t < 1500) await new Promise((r) => setTimeout(r, 50));
+    if (!motionSeen) return noGo("No motion readings. Fire Making needs a phone with motion access allowed.");
+  }
   screen.orientation?.lock?.("portrait").catch(() => {});
-  wake(); show("intro", false); show("tip", true); restart();
+  wake(); show("intro", false); show("tip", true);
+  ACTION ? startScored() : restart();
 };
 for (const id of ["again", "restart"]) $(id).onclick = () => { sfx.unlock(); restart(); };
+if (ACTION) {
+  show("restart", false);
+  $("eyebrow").textContent = "Tribal Council · Scored";
+  $("again").textContent = "See results";
+  $("again").onclick = () => location.reload();
+  if (!phone && !DEBUG) { /* noGo already replaced the intro card */ }
+  else $("hint").textContent = RESUME
+    ? "Your run is under way: the clock kept running, and the fire reset to Shavings when you left."
+    : "Scored, one run, no practice: the clock starts at Let's go and runs until the rope burns through, even if you leave.";
+}
 $("next").onclick = () => { sfx.unlock(); toSpark(); };
 $("sound").onclick = () => {
   sfx.unlock();
