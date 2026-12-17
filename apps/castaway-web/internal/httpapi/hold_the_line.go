@@ -330,10 +330,6 @@ func (s *Server) holdPage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !data.Allowed {
-		renderSite(c, "home.html", data)
-		return
-	}
 	ctx := c.Request.Context()
 	if c.Param("gameID") == "" && c.Query("practice") == "1" {
 		free, err := data.Admin, error(nil)
@@ -348,6 +344,10 @@ func (s *Server) holdPage(c *gin.Context) {
 			s.serveHoldBoard(c, "")
 			return
 		}
+	}
+	if !data.Allowed {
+		renderSite(c, "home.html", data)
+		return
 	}
 	view, dbID, err := s.loadHold(c)
 	if errors.Is(err, errScrambleNotFound) {

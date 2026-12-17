@@ -99,8 +99,15 @@ func TestCastawordle(t *testing.T) {
 		want(serve("GET", path, "", "cw-player", ""), 200)
 		stranger := serve("GET", path, "", "cw-stranger", "")
 		want(stranger, 200)
-		if !strings.Contains(stranger.Body.String(), "Request access") || strings.Contains(stranger.Body.String(), "castawordle-game") {
-			t.Fatalf("unlinked content leak: %s", stranger.Body)
+		body := stranger.Body.String()
+		if path == "/games" {
+			if !strings.Contains(body, "Free play") || strings.Contains(body, "castawordle-game") || strings.Contains(body, gameID) || strings.Contains(body, "<h2>Season") {
+				t.Fatalf("unlinked /games leak: %s", body)
+			}
+			continue
+		}
+		if !strings.Contains(body, "Request access") || strings.Contains(body, "castawordle-game") {
+			t.Fatalf("unlinked content leak: %s", body)
 		}
 	}
 	want(serve("GET", "/healthz", "", "", ""), 200)

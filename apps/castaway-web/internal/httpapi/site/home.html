@@ -2,6 +2,7 @@
 {{if not (or .Allowed .Viewer)}}
 <h1>Welcome to Castaway</h1><p>Your Discord account isn't linked to a Castaway player in this season yet.</p>
 {{if .Requested}}<p class="notice">Access requested. Jeff will be in touch.</p>{{else}}<form method="post" action="/access-request"><button>Request access</button></form>{{end}}
+<p class="muted">You can still play unscored games in <a href="/games">Free play</a>.</p>
 {{else}}
 {{if .SeasonName}}<p class="eyebrow"><a href="/seasons">All seasons</a></p><h1>{{.SeasonName}}</h1><p class="muted">Final standings · <a href="/games?season={{.SeasonID}}">Games</a></p>{{else}}<p class="eyebrow">The tribe has spoken</p><h1>Scores</h1><p class="muted">Your season, at a glance.</p>{{end}}
 <div class="table-wrap" tabindex="0" role="region" aria-label="Season scores"><table>
