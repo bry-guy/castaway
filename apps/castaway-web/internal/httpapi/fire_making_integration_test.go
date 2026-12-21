@@ -65,9 +65,11 @@ func TestFireMaking(t *testing.T) {
 	}
 	at := func(d time.Duration) { now = opens.Add(time.Hour + d) }
 
-	// No game yet, and no free play until one closes.
+	// No game yet: free play is available immediately, unscored.
 	serve("GET", "/games/fire-making", "", "fast", 303)
-	serve("GET", "/games/fire-making?practice=1", "", "fast", 303)
+	if page := serve("GET", "/games/fire-making?practice=1", "", "fast", 200); !strings.Contains(page, "fire-making.js") || strings.Contains(page, "data-action") {
+		t.Fatalf("immediate free play board: %s", page)
+	}
 	if page := serve("GET", "/games/fire-making?practice=1", "", "admin", 200); !strings.Contains(page, "fire-making.js") || strings.Contains(page, "data-action") {
 		t.Fatalf("admin test board: %s", page)
 	}
@@ -104,12 +106,12 @@ func TestFireMaking(t *testing.T) {
 	if hub := serve("GET", "/games", "", "fast", 200); !strings.Contains(hub, gameURL) || strings.Contains(hub, "/games/fire-making?practice=1") {
 		t.Fatal("game must be listed on /games, free play not yet")
 	}
-	// Signed-in non-member sees Free play (without Fire Making while open) and cannot practice or post progress.
-	if hub := serve("GET", "/games", "", "outsider", 200); !strings.Contains(hub, "Free play") || strings.Contains(hub, gameURL) || strings.Contains(hub, "/games/fire-making?practice=1") || strings.Contains(hub, "<h2>Season") {
+	// Signed-in non-member has no season game, so Free play is immediately open (never sees season games or can post progress).
+	if hub := serve("GET", "/games", "", "outsider", 200); !strings.Contains(hub, "Free play") || strings.Contains(hub, gameURL) || !strings.Contains(hub, "/games/fire-making?practice=1") || strings.Contains(hub, "Scored for season") {
 		t.Fatalf("outsider open /games: %s", hub)
 	}
-	if page := serve("GET", "/games/fire-making?practice=1", "", "outsider", 200); !strings.Contains(page, "Request access") || strings.Contains(page, "fire-making.js") {
-		t.Fatalf("outsider practice while open: %s", page)
+	if page := serve("GET", "/games/fire-making?practice=1", "", "outsider", 200); !strings.Contains(page, "fire-making.js") || strings.Contains(page, "data-action") {
+		t.Fatalf("outsider immediate free play: %s", page)
 	}
 	progress("outsider", 1, 0, 409)
 
@@ -131,6 +133,10 @@ func TestFireMaking(t *testing.T) {
 	at(62*time.Second + 40*time.Millisecond)
 	if res := progress("fast", 5, 1, 200); !strings.Contains(res, `"time":"1:02.0"`) {
 		t.Fatalf("finish: %s", res)
+	}
+	// Once fast finishes the open season game, free play unlocks immediately even before cutoff.
+	if page := serve("GET", "/games/fire-making?practice=1", "", "fast", 200); !strings.Contains(page, "fire-making.js") || strings.Contains(page, "data-action") {
+		t.Fatalf("free play unlocked after finishing season run: %s", page)
 	}
 	progress("fast", 5, 2, 409) // locked
 	if page := serve("GET", gameURL, "", "fast", 200); !strings.Contains(page, "Your time: 1:02.0 · 1 fire-out") || strings.Contains(page, "data-action") {

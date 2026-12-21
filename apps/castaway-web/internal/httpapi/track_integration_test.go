@@ -90,8 +90,8 @@ func TestInsideTrack(t *testing.T) {
 	if page := serve("GET", "/games/inside-track?practice=1", "", "admin", 200); strings.Contains(page, "data-action") {
 		t.Fatalf("admin practice while open must not be scored: %s", page)
 	}
-	if page := serve("GET", "/games/inside-track?practice=1", "", "ace", 200); strings.Contains(page, "data-action") {
-		t.Fatalf("free play is unscored for players too: %s", page)
+	if page := serve("GET", "/games/inside-track?practice=1", "", "ace", 200); !strings.Contains(page, `data-action="`+gameURL+`"`) {
+		t.Fatalf("free play must be locked while ace has an unfinished open season game: %s", page)
 	}
 	if !strings.Contains(serve("GET", "/games", "", "ace", 200), gameURL) {
 		t.Fatal("game not listed on /games")
@@ -111,6 +111,10 @@ func TestInsideTrack(t *testing.T) {
 	serve("POST", gameURL+"/progress", progress("ace", 7, 6, true), "ace", 409) // one run
 	if page := serve("GET", gameURL, "", "ace", 200); !strings.Contains(page, "Your score: 10") || strings.Contains(page, "data-action") {
 		t.Fatalf("played: %s", page)
+	}
+	// Once ace finishes the open season game, free play unlocks immediately.
+	if page := serve("GET", "/games/inside-track?practice=1", "", "ace", 200); !strings.Contains(page, "inside-track.js") || strings.Contains(page, "data-action") {
+		t.Fatalf("free play unlocked after finishing season game: %s", page)
 	}
 	// tieA and tieB: two cups after all 12 → 2 each. low: one cup → 1. quit: left after 3 balls, no cups → 0.
 	for _, user := range []string{"tieA", "tieB"} {

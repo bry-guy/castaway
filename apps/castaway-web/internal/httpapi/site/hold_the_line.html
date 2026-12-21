@@ -1,5 +1,5 @@
 {{template "header" .}}
-{{with .Hold}}<div class="game-heading"><a class="back-link" href="/games">← All games</a><p class="eyebrow">Episode {{.Episode}}</p><h1>Hold the Line</h1>
+{{with .Hold}}<div class="game-heading"><a class="back-link" href="/games">← All games</a><p class="eyebrow"><span class="mode-badge season">🔥 Season · Scored</span> · Episode {{.Episode}}</p><h1>Hold the Line</h1>
 <p class="muted">Phones only, held upright. Pull the two ropes with your thumbs to keep the ball off the holes at both ends of the board, and keep the phone level so you don't fall off the beam, for as long as you can. Everyone gets the same wind. Play as many real runs as you like while it's open: your best counts. Longest +3, second longest +2 (ties share); +1 for lasting more than 15 seconds. League points = your points.</p></div>
 {{if .Upcoming}}<p class="center">Opens {{.OpensAt.Format "Mon Jan 2, 3:04pm MST"}}.</p>
 {{else}}{{if .Runs}}<p class="scramble-result">Your best: {{.Best}} · {{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</p>{{else if not .Open}}<p class="center muted">You didn't play this one.</p>{{end}}

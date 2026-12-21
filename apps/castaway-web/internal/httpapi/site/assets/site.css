@@ -129,3 +129,34 @@ castawordle-game { display: block; } .game-help { margin-top: 1.5rem; font-size:
 .scramble-tile.dragging, .scramble-slot.dragging { opacity: .35; }
 .scramble-slot.drop { border-color: var(--accent); background: var(--notice); }
 .scramble-ghost { position: fixed; z-index: 10; pointer-events: none; transform: translate(-50%, -60%) scale(1.15); box-shadow: 0 .4rem 1rem rgb(0 0 0 / .25); }
+/* Clear visual distinction between Season (Scored) and Free Play (For Fun) */
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: .35rem; }
+.section-head h2 { margin: 0; border-bottom: 0; padding-bottom: 0; }
+.section-sub { margin: .5rem 0 0; font-size: .88rem; }
+.mode-badge { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; border-radius: 999px; padding: .16rem .6rem; vertical-align: middle; }
+.mode-badge.season { background: #fdf0dd; color: #8c3f08; border: 1px solid #d99b4e; }
+.mode-badge.free { background: #e3f2f2; color: #165959; border: 1px solid #6ab0b0; }
+.season-notice { border-left: 4px solid #c46a1b; }
+.free-notice { border-left: 4px solid #1e6b6b; }
+.free-play-section { background: color-mix(in srgb, var(--surface) 70%, #1e6b6b 5%); border: 1px dashed color-mix(in srgb, var(--border) 65%, #1e6b6b 35%); border-radius: .85rem; padding: 1rem 1.15rem .5rem; }
+.free-play-drawer > summary { list-style: none; cursor: pointer; }
+.free-play-drawer > summary::-webkit-details-marker { display: none; }
+.free-play-drawer > summary::after { content: "▾"; font-size: .9rem; color: var(--muted); margin-left: auto; }
+.free-play-drawer:not([open]) > summary::after { content: "▸"; }
+.season-section .game-card { border-left: 4px solid #c46a1b; }
+.season-section .game-card:has(.status-open) { box-shadow: 0 0 0 1px color-mix(in srgb, #c46a1b 45%, transparent); }
+.badge.scored-badge { background: #fdf0dd; color: #8c3f08; border-color: #d99b4e; font-weight: 700; }
+.game-card.free { border-left: 4px solid #1e6b6b; }
+.badge.free-badge { background: #e3f2f2; color: #165959; border-color: #6ab0b0; font-weight: 700; }
+.game-card.free.locked { border-left-color: #9b6b2f; border-style: dashed; opacity: .92; }
+.badge.lock-badge { background: #f8ecd9; color: #7a4c11; border-color: #cfa062; font-weight: 700; }
+.free-best { margin: .45rem 0 0; font-size: .78rem; font-weight: 700; color: #165959; }
+.free-actions { margin: 1.25rem 0; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .mode-badge.season, :root:not([data-theme="light"]) .badge.scored-badge { background: #3b2612; color: #f4be7a; border-color: #9a6024; }
+  :root:not([data-theme="light"]) .mode-badge.free, :root:not([data-theme="light"]) .badge.free-badge { background: #143333; color: #8cd8d8; border-color: #2f7575; }
+  :root:not([data-theme="light"]) .badge.lock-badge { background: #362714; color: #eab975; border-color: #8a622a; }
+  :root:not([data-theme="light"]) .free-best { color: #8cd8d8; } }
+:root[data-theme="dark"] .mode-badge.season, :root[data-theme="dark"] .badge.scored-badge { background: #3b2612; color: #f4be7a; border-color: #9a6024; }
+:root[data-theme="dark"] .mode-badge.free, :root[data-theme="dark"] .badge.free-badge { background: #143333; color: #8cd8d8; border-color: #2f7575; }
+:root[data-theme="dark"] .badge.lock-badge { background: #362714; color: #eab975; border-color: #8a622a; }
+:root[data-theme="dark"] .free-best { color: #8cd8d8; }
