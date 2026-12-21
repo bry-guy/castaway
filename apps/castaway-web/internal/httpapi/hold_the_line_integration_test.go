@@ -61,17 +61,19 @@ func TestHoldTheLine(t *testing.T) {
 	}
 	at := func(d time.Duration) { now = opens.Add(time.Hour + d) } // everyone plays an hour after it opens
 
-	// No game yet, and no free play until one closes; admins can always test, unscored.
+	// No game yet: free play is available immediately, unscored; admins can always test.
 	serve("GET", "/games/hold-the-line", "", "long", 303)
-	serve("GET", "/games/hold-the-line?practice=1", "", "long", 303)
+	if page := serve("GET", "/games/hold-the-line?practice=1", "", "long", 200); !strings.Contains(page, "hold-the-line.js") || strings.Contains(page, "data-action") {
+		t.Fatalf("immediate free play board: %s", page)
+	}
 	if page := serve("GET", "/games/hold-the-line?practice=1", "", "admin", 200); !strings.Contains(page, "hold-the-line.js") || strings.Contains(page, "data-action") {
 		t.Fatalf("admin test board: %s", page)
 	}
 	if hub := serve("GET", "/games", "", "admin", 200); !strings.Contains(hub, "/games/hold-the-line?practice=1") || strings.Contains(hub, "Test Hold the Line") {
 		t.Fatal("admins get free play in the hub, and no test panel")
 	}
-	if hub := serve("GET", "/games", "", "long", 200); strings.Contains(hub, "/games/hold-the-line") {
-		t.Fatal("players see no Hold the Line before a game")
+	if hub := serve("GET", "/games", "", "long", 200); !strings.Contains(hub, "/games/hold-the-line?practice=1") {
+		t.Fatal("players get Hold the Line free play when no season game is open")
 	}
 
 	create := "/api/instances/" + instanceID + "/hold-games"
