@@ -324,7 +324,7 @@ func (s *Server) loadHoldBest(ctx context.Context, dbID int64, discordID string)
 }
 
 // holdPage: the rules, your best and (once scored) the results; ?play=1 is the scored board while the game is
-// open. Free play (?practice=1) opens to players once a game has closed; admins can always use it to test.
+// open. Free play (?practice=1) is open immediately unless a season Hold the Line game is currently open.
 func (s *Server) holdPage(c *gin.Context) {
 	data, ok := s.siteData(c)
 	if !ok {
@@ -332,16 +332,13 @@ func (s *Server) holdPage(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	if c.Param("gameID") == "" && c.Query("practice") == "1" {
-		free, err := data.Admin, error(nil)
-		if !free {
-			free, err = s.holdFreePlay(ctx)
-		}
+		lockURL, _, err := s.freePlayLock(ctx, data, freeKindHoldTheLine)
 		if err != nil {
 			c.String(http.StatusInternalServerError, "could not load the page")
 			return
 		}
-		if free {
-			s.serveHoldBoard(c, "")
+		if lockURL == "" {
+			s.serveHoldBoard(c, ` data-free-play="1"`)
 			return
 		}
 	}
@@ -368,7 +365,7 @@ func (s *Server) holdPage(c *gin.Context) {
 		return
 	}
 	if view.Open && c.Query("play") == "1" {
-		s.serveHoldBoard(c, fmt.Sprintf(` data-action="/games/hold-the-line/%s" data-seed="%d" data-best="%d"`, view.ID, view.seed, best.Milliseconds()))
+		s.serveHoldBoard(c, fmt.Sprintf(` data-action="/games/hold-the-line/%s" data-seed="%d" data-best="%d" data-episode="%d"`, view.ID, view.seed, best.Milliseconds(), view.Episode))
 		return
 	}
 	view.Runs = runs
@@ -500,17 +497,8 @@ func (s *Server) holdProgress(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// holdFreePlay says whether any Hold the Line game has closed.
-func (s *Server) holdFreePlay(ctx context.Context) (bool, error) {
-	var free bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hold_games g JOIN instances i ON i.id = g.instance_id
-		WHERE i.public_id = $1 AND g.cutoff_at <= $2)`, s.public.InstanceID, s.now()).Scan(&free)
-	return free, err
-}
-
 // addHoldGames lists an instance's Hold the Line games on /games.
 func (s *Server) addHoldGames(ctx context.Context, data *sitePageData, instanceID string) error {
-	data.HoldFreePlay = data.Admin
 	rows, err := s.pool.Query(ctx, `SELECT g.public_id::text, g.episode_number, g.opens_at, g.cutoff_at, g.resolved_at IS NOT NULL
 		FROM hold_games g JOIN instances i ON i.id = g.instance_id WHERE i.public_id::text = $1 ORDER BY g.opens_at`, instanceID)
 	if err != nil {
@@ -527,7 +515,6 @@ func (s *Server) addHoldGames(ctx context.Context, data *sitePageData, instanceI
 			return err
 		}
 		data.addGame(&episode, gameEntry{Kind: "Hold the Line", Name: "Hold the Line", URL: "/games/hold-the-line/" + id, Badge: "Scored", Status: gameStatus(now, opens, cutoff, resolved)})
-		data.HoldFreePlay = data.HoldFreePlay || !now.Before(cutoff)
 	}
 	return rows.Err()
 }

@@ -1,0 +1,15 @@
+{{template "header" .}}
+{{with .FreeCastawordle}}
+<div class="game-heading">
+  <a class="back-link" href="/games">← All games</a>
+  <p class="eyebrow"><span class="mode-badge free">🎲 Free play · For fun</span> · Seed #{{.Seed}}</p>
+  <h1>Castawordle</h1>
+  <p class="muted">5 letters · 6 guesses · random word every start.{{if .Best}} {{.Best}}.{{end}}</p>
+</div>
+<p class="notice compact free-notice"><strong>Free play (not scored).</strong> Play as many random words as you like — this never affects season standings.</p>
+<castawordle-game free-token="{{.Token}}" seed="{{.Seed}}"><p role="status">Loading puzzle…</p></castawordle-game>
+<p class="center free-actions"><a class="button" href="/games/castawordle?practice=1">New random word</a></p>
+<noscript><p>Castawordle needs JavaScript to submit guesses.</p></noscript>
+<details class="game-help"><summary>How to play</summary><p>Guess the hidden 5-letter word in six tries. Invalid words don't cost a torch.</p><ul><li><strong>Green / correct:</strong> right letter, right spot.</li><li><strong>Gold / present:</strong> in the word, elsewhere.</li><li><strong>Gray / absent:</strong> not in the word.</li></ul></details>
+{{end}}
+{{template "footer" .}}

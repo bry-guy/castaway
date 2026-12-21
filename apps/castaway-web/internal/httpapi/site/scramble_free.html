@@ -1,0 +1,20 @@
+{{template "header" .}}
+{{with .FreeScramble}}
+<div class="game-heading">
+  <a class="back-link" href="/games">← All games</a>
+  <p class="eyebrow"><span class="mode-badge free">🎲 Free play · For fun</span> · Seed #{{.Seed}}</p>
+  <h1>Island Scramble</h1>
+  <p class="muted">{{len .Words}} {{if eq (len .Words) 1}}word{{else}}words{{end}} · some tiles are decoys.{{if .Best}} {{.Best}}.{{end}}</p>
+</div>
+<p class="notice compact free-notice"><strong>Free play (not scored).</strong> Fresh random Survivor phrase every time — never affects season standings.</p>
+<form class="scramble" action="/games/scramble/free/check" data-started="{{.StartedAt}}" data-free-play="1" data-seed="{{.Seed}}" data-token="{{.Token}}">
+  <div class="scramble-board">{{range .Words}}<div class="scramble-word">{{range $r, $row := .}}<div class="scramble-row{{if $r}} wrapped{{end}}">{{range $row}}<span class="scramble-slot" data-slot="{{.}}"></span>{{end}}</div>{{end}}</div>{{end}}</div>
+  <p class="scramble-status" role="status" aria-live="polite"></p>
+  <div class="scramble-tray" aria-label="Your tiles">{{range $i, $t := .Tiles}}<button type="button" class="scramble-tile" data-tile="{{$i}}">{{$t}}</button>{{end}}</div>
+  <div class="scramble-tools"><button type="button" data-action="sort">Sort A–Z</button><button type="button" data-action="shuffle">Shuffle</button><button type="button" data-action="clear">Clear</button><button type="submit" class="primary">Check</button></div>
+  <p class="muted center"><span class="scramble-clock">0:00</span> · wrong checks: <span class="scramble-wrong">0</span></p>
+</form>
+<p class="center free-actions"><a class="button" href="/games/scramble?practice=1">New random phrase</a></p>
+<script src="/assets/scramble.js?v=4" defer></script>
+{{end}}
+{{template "footer" .}}

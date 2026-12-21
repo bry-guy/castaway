@@ -307,8 +307,9 @@ const input = () => ({ pL: thumbs.L ? pullAt(thumbs.L.y) : null, pR: thumbs.R ? 
 // phase: intro, menu, practice, countdown, run, over (falling, before the card), done.
 // Scored runs: the server puts data-action, data-seed (the game's wind) and data-best (your best ms) on <body>.
 const DATA = document.body.dataset, ACTION = DATA.action || "";
-const SEED = (+DATA.seed >>> 0) || (+new URLSearchParams(location.search).get("seed") >>> 0) || WIND_SEED;
-let s = newState(SEED, false), phase = "intro", phi = 0, phiV = 0, stage = 1, cause = null, overFor = 0, ballFall = null;
+const FIXED_SEED = (+DATA.seed >>> 0) || (+new URLSearchParams(location.search).get("seed") >>> 0);
+let runSeed = FIXED_SEED || WIND_SEED;
+let s = newState(runSeed, false), phase = "intro", phi = 0, phiV = 0, stage = 1, cause = null, overFor = 0, ballFall = null;
 const BEST_KEY = "hold-the-line-best";
 let scoredBest = +DATA.best || 0;
 const best = () => ACTION ? scoredBest : +localStorage.getItem(BEST_KEY) || 0;
@@ -342,8 +343,16 @@ function stopClock() { clearInterval(beats); beats = null; }
 function fmt(ms) { const t = Math.max(0, ms) / 1000; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; }
 function pop(text) { // in a run, up in the sky, clear of the board (practice has its banner and coaching up there)
   const el = $("pop"); el.textContent = text; el.classList.toggle("long", text.length > 12); el.classList.toggle("sky", phase === "run" || phase === "over"); el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
-// practice gets a fresh random wind each time, so nobody learns the real run's by heart
-function reset(practice) { s = newState(practice ? (Math.random() * 2 ** 32) >>> 0 : SEED, practice); stage = 1; cause = null; ballFall = null; overFor = 0; gate = "grab"; gateT = 0; $("stage").textContent = 1; }
+// practice gets a fresh random wind each time; free-play real runs also pick a new random seed every run unless ?seed=.
+function reset(practice, freshSeed = false) {
+  if (practice) {
+    s = newState((Math.random() * 2 ** 32) >>> 0, true);
+  } else {
+    if (freshSeed && !ACTION && !FIXED_SEED) runSeed = ((Math.random() * 2 ** 32) >>> 0) || 1;
+    s = newState(runSeed, false);
+  }
+  stage = 1; cause = null; ballFall = null; overFor = 0; gate = "grab"; gateT = 0; $("stage").textContent = 1;
+}
 // The start gate, in practice and the real run, and after each practice respawn: "grab" until both ropes are held
 // (letting go goes back to it), then "level" for LEVEL_S s with a dashed true-level line, then null: the ball is
 // released, and in the real run the clock and the wind start from there.
@@ -357,7 +366,7 @@ function startPractice() {
 }
 function startRun() {
   show("menu", false); show("done", false); show("practicing", false); show("real", false); show("coach", true);
-  phase = "countdown"; reset(false); hud();
+  phase = "countdown"; reset(false, true); hud();
   const el = $("count"); el.classList.add("msg"); show("count", true); el.textContent = "Hold still";
   setTimeout(() => { // calibrate on the steady phone, then 3-2-1
     level(); el.classList.remove("msg");
@@ -389,14 +398,33 @@ function over(why) { // the ball falls or you do; in a run the card follows, in 
     cause = null; ballFall = null; gate = "grab"; gateT = 0;
   }, 900);
 }
+function recordFreePlay(ms) {
+  if (ACTION) return Promise.resolve(null);
+  return fetch("/games/free-play/runs", {
+    method: "POST", keepalive: true, credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      game_kind: "hold_the_line",
+      seed: runSeed.toString(16),
+      solved: true,
+      duration_ms: ms,
+      details: { stage, cause },
+    }),
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+}
 function finish() {
   phase = "done";
   const ms = Math.round(s.t * 1000), prev = best(), isBest = ms > prev;
   if (isBest && !ACTION) localStorage.setItem(BEST_KEY, ms);
+  const freeSaved = recordFreePlay(ms);
   $("cause").textContent = CAUSES[cause]; $("final").textContent = fmt(ms);
-  $("summary").textContent = `Stage ${stage}` + (prev && !isBest ? ` · best ${fmt(prev)}` : "") + (ACTION ? ". Saving…" : ". Not scored.");
+  const seedTag = !ACTION ? ` · seed #${runSeed.toString(16)}` : "";
+  $("summary").textContent = `Stage ${stage}${seedTag}` + (prev && !isBest ? ` · best ${fmt(prev)}` : "") + (ACTION ? ". Saving…" : ". Free play · not scored.");
   const row = $("stamps"); row.textContent = "";
   show("done", true); hud();
+  if (!ACTION) freeSaved.then((res) => {
+    if (res && res.best) $("summary").textContent = `Stage ${stage}${seedTag} · Free play ${res.best.toLowerCase()} (unscored).`;
+  });
   if (ACTION) (ended || Promise.resolve(null)).then((res) => { // the server's clock is the one that counts
     if (!res) { $("summary").textContent = `Stage ${stage}. Not saved: see the note below.`; return; }
     $("final").textContent = res.time; scoredBest = Math.max(scoredBest, res.time_ms); hud();
@@ -706,8 +734,14 @@ if (DEBUG) { // desktop testing: arrows tilt the phone a degree at a time; the m
     hold: (side, pull) => { thumbs[side] = pull == null ? null : { id: side, y: L.grip.top + pull * (L.grip.bot - L.grip.top) }; }, lean: (deg) => { s.lean = deg * DEG; } };
 }
 if (ACTION) {
-  $("kind").textContent = "Scored challenge"; $("leave").href = ACTION; // the game's page: your best and the results
+  const ep = DATA.episode ? `Episode ${DATA.episode} · ` : "";
+  $("kind").textContent = `${ep}Season challenge · Scored`; $("leave").href = ACTION; // the game's page: your best and the results
+  if ($("modePill")) $("modePill").textContent = "Season · Scored";
   $("hint").textContent = "Scored: everyone gets the same wind. Play as many real runs as you like while it's open; your best counts. Practice doesn't count.";
+} else {
+  $("kind").textContent = "Free play · For fun";
+  if ($("modePill")) $("modePill").textContent = "Free play · For fun";
+  $("hint").textContent = "Free play (not scored): fresh random wind & stumbles every run. Your personal best is saved separately from season scores.";
 }
 resize(); hud(); requestAnimationFrame(frame);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
