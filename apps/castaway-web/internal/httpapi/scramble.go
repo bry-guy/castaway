@@ -535,6 +535,20 @@ func (s *Server) scramblePage(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ctx := c.Request.Context()
+	if c.Param("gameID") == "" && c.Query("practice") == "1" {
+		lockURL, _, err := s.freePlayLock(ctx, data, freeKindScramble)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "could not load the page")
+			return
+		}
+		if lockURL == "" {
+			s.serveScrambleFreePlay(c, data)
+			return
+		}
+		c.Redirect(http.StatusSeeOther, lockURL)
+		return
+	}
 	if !data.Allowed {
 		renderSite(c, "home.html", data)
 		return

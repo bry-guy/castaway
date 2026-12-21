@@ -15,6 +15,7 @@ class CastawordleGame extends HTMLElement {
     this.load();
   }
   disconnectedCallback() { document.removeEventListener('keydown', this.keyHandler); }
+  get freeToken() { return this.getAttribute('free-token') || ''; }
   get endpoint() { return `/api/castawordle/${encodeURIComponent(this.getAttribute('game-id'))}/play`; }
   async request(url, options) {
     const response = await fetch(url, { credentials: 'same-origin', ...options });
@@ -27,6 +28,11 @@ class CastawordleGame extends HTMLElement {
     return body;
   }
   async load() {
+    if (this.freeToken) {
+      this.state = { game: { word_length: 5, guess_limit: 6 }, guesses: [], status: 'not_started' };
+      this.render();
+      return;
+    }
     try {
       this.state = await this.request(this.endpoint);
       this.render();
@@ -64,17 +70,28 @@ class CastawordleGame extends HTMLElement {
     this.keyboard.querySelectorAll('button').forEach(button => { button.disabled = true; });
     this.message.textContent = 'Checking your guess…';
     try {
-      this.state = await this.request(`${this.endpoint}/guesses`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ guess: this.draft, position: this.state.guesses.length + 1 }),
-      });
+      if (this.freeToken) {
+        this.state = await this.request('/games/castawordle/free/guess', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: this.freeToken,
+            guesses: this.state.guesses.map(g => g.word),
+            guess: this.draft,
+          }),
+        });
+      } else {
+        this.state = await this.request(`${this.endpoint}/guesses`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ guess: this.draft, position: this.state.guesses.length + 1 }),
+        });
+      }
       this.draft = '';
       this.renderBoard();
       this.renderKeyboard();
       this.renderTorches();
       this.setMessage();
     } catch (error) {
-      if (error.status === 409) {
+      if (error.status === 409 && !this.freeToken) {
         try {
           this.state = await this.request(this.endpoint);
           this.draft = '';
@@ -164,8 +181,9 @@ class CastawordleGame extends HTMLElement {
   }
   setMessage() {
     const status = this.state.status;
-    if (status === 'solved') this.message.textContent = `Torch saved! ${this.state.answer} in ${this.state.guesses.length}/${this.state.game.guess_limit}.`;
-    else if (status === 'exhausted') this.message.textContent = `Your torch is out. The word was ${this.state.answer}.`;
+    const bestSuffix = this.freeToken && this.state.best ? ` Free play ${this.state.best.toLowerCase()} (unscored).` : '';
+    if (status === 'solved') this.message.textContent = `Torch saved! ${this.state.answer} in ${this.state.guesses.length}/${this.state.game.guess_limit}.${bestSuffix}`;
+    else if (status === 'exhausted') this.message.textContent = `Your torch is out. The word was ${this.state.answer}.${bestSuffix}`;
     else if (status === 'expired') this.message.textContent = 'This puzzle has closed. Your progress is saved.';
     else if (status === 'not_open') this.message.textContent = `Opens ${new Date(this.state.game.opens_at).toLocaleString()}.`;
     else this.message.textContent = 'Make your next move. Invalid words cost no torch.';

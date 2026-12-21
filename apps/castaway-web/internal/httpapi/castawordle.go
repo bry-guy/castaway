@@ -679,25 +679,14 @@ func (s *Server) gamesPage(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ctx := c.Request.Context()
+	freePlay, err := s.freePlayCatalog(ctx, data)
+	if err != nil {
+		castawordleError(c, err)
+		return
+	}
+	data.FreePlayGames = freePlay
 	if !data.Allowed {
-		ctx := c.Request.Context()
-		var err error
-		if data.TiltFreePlay, err = s.tiltFreePlay(ctx); err != nil {
-			castawordleError(c, err)
-			return
-		}
-		if data.StackFreePlay, err = s.stackFreePlay(ctx); err != nil {
-			castawordleError(c, err)
-			return
-		}
-		if data.HoldFreePlay, err = s.holdFreePlay(ctx); err != nil {
-			castawordleError(c, err)
-			return
-		}
-		if data.FireFreePlay, err = s.fireFreePlay(ctx); err != nil {
-			castawordleError(c, err)
-			return
-		}
 		renderSite(c, "games.html", data)
 		return
 	}
@@ -705,13 +694,15 @@ func (s *Server) gamesPage(c *gin.Context) {
 	if season := c.Query("season"); season != "" && season != s.public.InstanceID {
 		id, err = uuid.Parse(season)
 		if err == nil {
-			err = s.pool.QueryRow(c.Request.Context(), `SELECT name FROM instances WHERE public_id::text = ANY($1) AND public_id = $2`, s.public.LeagueInstanceIDs, id).Scan(&data.SeasonName)
+			err = s.pool.QueryRow(ctx, `SELECT name FROM instances WHERE public_id::text = ANY($1) AND public_id = $2`, s.public.LeagueInstanceIDs, id).Scan(&data.SeasonName)
 		}
 		if err != nil {
 			c.String(http.StatusNotFound, "season not found")
 			return
 		}
 		data.SeasonID, data.Admin = id.String(), false // past seasons: read-only, no tests
+	} else if err == nil {
+		_ = s.pool.QueryRow(ctx, `SELECT name FROM instances WHERE public_id = $1`, id).Scan(&data.CurrentSeasonName)
 	}
 	if err != nil {
 		castawordleError(c, err)

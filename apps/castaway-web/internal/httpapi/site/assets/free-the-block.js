@@ -3,20 +3,59 @@
 // it moves on, and a drag that lands on a cell is one slide. Consecutive slides of one block count as one move,
 // as on the server (internal/freetheblock), which replays the same list to score it.
 const COLS = 4, ROWS = 5;
-// Piece ids match internal/freetheblock: 0 idol (2×2), 1–4 verticals (1×2), 5–9 soldiers (1×1).
-// Each entry: [width, height, start x, start y]. Soldiers fill the middle; the empty cells are along the bottom row.
-const START = [[2, 2, 0, 0], [1, 2, 2, 0], [1, 2, 3, 0], [1, 2, 0, 2], [1, 2, 2, 3], [1, 1, 1, 2], [1, 1, 2, 2], [1, 1, 3, 2], [1, 1, 1, 3], [1, 1, 3, 3]];
+// Piece ids match internal/freetheblock for scored runs: 0 idol (2×2), 1–4 verticals (1×2), 5–9 soldiers (1×1).
+// Each entry: [width, height, start x, start y]. Free play replaces START with server-generated seeded boards.
+const SCORED_START = [[2, 2, 0, 0], [1, 2, 2, 0], [1, 2, 3, 0], [1, 2, 0, 2], [1, 2, 2, 3], [1, 1, 1, 2], [1, 1, 2, 2], [1, 1, 3, 2], [1, 1, 1, 3], [1, 1, 3, 3]];
+let START = SCORED_START;
 const GOAL = [1, 3]; // the idol's top-left cell once it's out through the bottom gap
 const NAMES = { u: "up", d: "down", l: "left", r: "right" }; // wire codes from the saved run
 const DELTA = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const CODES = { up: "u", down: "d", left: "l", right: "r" };
 const INK = "#2b2418", HUD_H = 44;
-const ACTION = document.body.dataset.action || "", RESUME = document.body.dataset.moves || "";
+const DATA = document.body.dataset;
+const ACTION = DATA.action || "", RESUME = DATA.moves || "", FREE_PLAY = !ACTION;
+let puzzleMeta = null;
+if (FREE_PLAY && DATA.puzzle) {
+  try { puzzleMeta = JSON.parse(DATA.puzzle); } catch {}
+}
 const $ = (id) => document.getElementById(id);
 const canvas = $("c"), ctx = canvas.getContext("2d");
 
 let pos, shown, moves, count, lastPiece, done, drag = null, floor = null, last = performance.now();
 let W = 0, H = 0, c = 40, bx = 0, by = 0; // c: px per cell; (bx, by): the board's top-left corner
+
+function applyPuzzle(p) {
+  puzzleMeta = p;
+  START = p.pieces.map((b) => [b.w, b.h, b.x, b.y]);
+  syncDiffButtons(p.difficulty);
+  $("seedTag").textContent = `#${p.seed}`;
+  $("introMeta").textContent = `${p.difficulty.toUpperCase()} · Seed #${p.seed} · Free play (not scored)`;
+  reset();
+}
+
+function syncDiffButtons(diff) {
+  document.querySelectorAll(".diff-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.diff === diff);
+  });
+}
+
+let loadingPuzzle = false;
+async function loadNewPuzzle(diff) {
+  if (!FREE_PLAY || loadingPuzzle) return;
+  const target = diff || puzzleMeta?.difficulty || "medium";
+  loadingPuzzle = true;
+  document.querySelectorAll(".diff-btn, #newSeed, #again").forEach((b) => { b.disabled = true; });
+  try {
+    const r = await fetch(`/games/free-the-block/puzzle?difficulty=${encodeURIComponent(target)}`, { credentials: "same-origin" });
+    if (r.ok) {
+      const p = await r.json();
+      applyPuzzle(p);
+    }
+  } finally {
+    loadingPuzzle = false;
+    document.querySelectorAll(".diff-btn, #newSeed, #again").forEach((b) => { b.disabled = false; });
+  }
+}
 
 function reset() {
   pos = START.map(([, , x, y]) => [x, y]);
@@ -158,14 +197,32 @@ canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
 
 // ---- end card: the idol is out; stamps slam down like Inside Track's ----
+function recordFreePlay() {
+  if (!FREE_PLAY || !puzzleMeta) return Promise.resolve(null);
+  return fetch("/games/free-play/runs", {
+    method: "POST", keepalive: true, credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      game_kind: "free_the_block",
+      seed: puzzleMeta.seed,
+      difficulty: puzzleMeta.difficulty,
+      solved: true,
+      score: count,
+      details: { optimum: puzzleMeta.optimum },
+    }),
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+}
+
 function finish() {
   if (done) return; // once: a resumed solved run and the last slide can both land here
   done = true;
   report(true);
+  const saved = recordFreePlay();
   setTimeout(() => {
     const row = $("stamps"), stamps = [["IDOL FREE", "idol"], [`${count} MOVES`, "moves"]];
+    if (FREE_PLAY && puzzleMeta && count === puzzleMeta.optimum) stamps.push(["OPTIMAL!", "idol"]);
     row.textContent = ""; $("final").textContent = "0"; $("finalNote").textContent = "";
-    $("again").textContent = ACTION ? "See results" : "Play again";
+    $("again").textContent = ACTION ? "See results" : "New puzzle";
     $("done").classList.remove("hidden");
     stamps.forEach(([txt, kind], i) => setTimeout(() => {
       const el = document.createElement("span");
@@ -174,7 +231,17 @@ function finish() {
       navigator.vibrate?.(25);
       if (i === stamps.length - 1) $("final").textContent = count;
     }, 500 + i * 450));
-    setTimeout(() => { $("finalNote").textContent = ACTION ? "Results when the game closes." : "Practice · not saved."; }, 700 + stamps.length * 450);
+    setTimeout(() => {
+      if (ACTION) {
+        $("finalNote").textContent = "Season score saved · results when the episode closes.";
+        return;
+      }
+      const optText = puzzleMeta ? `Best possible: ${puzzleMeta.optimum} · ${puzzleMeta.difficulty} #${puzzleMeta.seed}` : "Free play · not scored.";
+      $("finalNote").textContent = `${optText} · Not scored.`;
+      saved.then((res) => {
+        if (res && res.best) $("finalNote").textContent = `${optText} · Free play ${res.best.toLowerCase()} (unscored).`;
+      });
+    }, 700 + stamps.length * 450);
   }, 700);
 }
 
@@ -281,7 +348,8 @@ function block(p, lifted) {
   ctx.fillStyle = `rgba(20,12,4,${lifted ? 0.5 : 0.38})`; rr(X + ox, Y + oy, WW, HH, r); ctx.fill();
   const g = ctx.createLinearGradient(X, Y, X + WW, Y + HH);
   if (p === 0) { g.addColorStop(0, "#f7d77a"); g.addColorStop(0.55, "#d9a441"); g.addColorStop(1, "#9a6a1c"); }
-  else if (p >= 5) { g.addColorStop(0, "#d9a766"); g.addColorStop(0.6, "#b07a43"); g.addColorStop(1, "#7a4d22"); }
+  else if (w === 1 && h === 1) { g.addColorStop(0, "#d9a766"); g.addColorStop(0.6, "#b07a43"); g.addColorStop(1, "#7a4d22"); }
+  else if (w === 2 && h === 1) { g.addColorStop(0, "#c87a4b"); g.addColorStop(0.6, "#9e552d"); g.addColorStop(1, "#6b3418"); }
   else { g.addColorStop(0, "#c4915a"); g.addColorStop(0.6, "#9a6434"); g.addColorStop(1, "#66401c"); }
   ctx.fillStyle = g; rr(X, Y, WW, HH, r); ctx.fill();
   ctx.save(); rr(X, Y, WW, HH, r); ctx.clip();
@@ -345,10 +413,34 @@ function frame(now) {
 }
 
 $("go").onclick = () => $("intro").classList.add("hidden");
-if (!ACTION) { $("practicing").classList.remove("hidden"); $("restart").classList.remove("hidden"); $("restart").onclick = reset; }
-$("again").onclick = ACTION ? () => location.reload() : reset;
+if (FREE_PLAY) {
+  $("modePill").textContent = "Free play · For fun";
+  $("introEyebrow").textContent = "Free play · Not scored";
+  $("doneEyebrow").textContent = "Free play · Idol freed";
+  $("practicing").classList.remove("hidden");
+  $("restart").classList.remove("hidden");
+  $("newSeed").classList.remove("hidden");
+  $("diffBar").classList.remove("hidden");
+  $("introDiff").classList.remove("hidden");
+  $("doneDiff").classList.remove("hidden");
+  $("introMeta").classList.remove("hidden");
+  $("restart").onclick = reset;
+  $("newSeed").onclick = () => loadNewPuzzle();
+  document.querySelectorAll(".diff-btn").forEach((btn) => {
+    btn.onclick = () => loadNewPuzzle(btn.dataset.diff);
+  });
+  $("again").onclick = () => loadNewPuzzle();
+} else {
+  const ep = DATA.episode ? `Episode ${DATA.episode} · ` : "";
+  $("modePill").textContent = "Season · Scored";
+  $("introEyebrow").textContent = `${ep}Season challenge · Scored`;
+  $("doneEyebrow").textContent = `${ep}Idol freed · Scored`;
+  $("leaveLink").href = ACTION;
+  $("again").onclick = () => location.reload();
+}
 addEventListener("resize", resize);
-resize(); reset();
+resize();
+if (FREE_PLAY && puzzleMeta) applyPuzzle(puzzleMeta); else reset();
 if (RESUME) resume(RESUME);
 if (solved()) { $("intro").classList.add("hidden"); finish(); }
 requestAnimationFrame(frame);

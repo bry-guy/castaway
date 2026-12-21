@@ -1,5 +1,5 @@
 {{template "header" .}}
-{{with .Tilt}}<div class="game-heading"><a class="back-link" href="/games">← All games</a><p class="eyebrow">Episode {{.Episode}}</p><h1>Tilt Table</h1>
+{{with .Tilt}}<div class="game-heading"><a class="back-link" href="/games">← All games</a><p class="eyebrow"><span class="mode-badge season">🔥 Season · Scored</span> · Episode {{.Episode}}</p><h1>Tilt Table</h1>
 <p class="muted">Tilt your phone to roll 3 balls past the barriers into the 3 cups at the far end, fastest wins. Finishing is +1; fastest +3, second fastest +2 (ties share); +1 per ace, a ball in with no rollback. League points = your points.</p></div>
 {{if .Upcoming}}<p class="center">Opens {{.OpensAt.Format "Mon Jan 2, 3:04pm MST"}}.</p>
 {{else}}{{if .Finished}}<p class="scramble-result">Your time: {{.Time}} · {{.Rollbacks}} {{if eq .Rollbacks 1}}rollback{{else}}rollbacks{{end}} · {{.Aces}} {{if eq .Aces 1}}ace{{else}}aces{{end}} 🔥</p>{{else if .Played}}<p class="center muted">Not finished: {{.Holes}}/3 in, {{.Aces}} {{if eq .Aces 1}}ace{{else}}aces{{end}}.</p>{{else if not .Open}}<p class="center muted">You didn't play this one.</p>{{end}}
