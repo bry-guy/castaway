@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"sort"
 	"strings"
@@ -341,25 +342,33 @@ func (s *Server) loadFreeTheBlockPlay(ctx context.Context, dbID int64, discordID
 }
 
 // freeTheBlockPage: the game while it's open and the player hasn't finished, otherwise their result or the
-// results. Admins with no open game get the unscored practice board.
+// results. Free play (?practice=1) is open to all signed-in users immediately unless they have an open,
+// unfinished in-season Free the Block game.
 func (s *Server) freeTheBlockPage(c *gin.Context) {
 	data, ok := s.siteData(c)
 	if !ok {
 		return
 	}
+	ctx := c.Request.Context()
+	if c.Param("gameID") == "" && c.Query("practice") == "1" {
+		lockURL, _, err := s.freePlayLock(ctx, data, freeKindFreeTheBlock)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "could not load the page")
+			return
+		}
+		if lockURL == "" {
+			s.serveFreeTheBlockFreePlay(c)
+			return
+		}
+	}
 	if !data.Allowed {
 		renderSite(c, "home.html", data)
 		return
 	}
-	if data.Admin && c.Param("gameID") == "" && c.Query("practice") == "1" { // unscored board even while a game is open
-		s.serveFreeTheBlockBoard(c, "")
-		return
-	}
-	ctx := c.Request.Context()
 	view, dbID, err := s.loadFreeTheBlock(c)
 	if errors.Is(err, errScrambleNotFound) {
 		if c.Param("gameID") == "" && data.Admin {
-			s.serveFreeTheBlockBoard(c, "")
+			s.serveFreeTheBlockFreePlay(c)
 			return
 		}
 		if c.Param("gameID") == "" {
@@ -379,7 +388,7 @@ func (s *Server) freeTheBlockPage(c *gin.Context) {
 		return
 	}
 	if view.Open && !play.finished {
-		attrs := fmt.Sprintf(` data-action="/games/free-the-block/%s"`, view.ID)
+		attrs := fmt.Sprintf(` data-action="/games/free-the-block/%s" data-episode="%d"`, view.ID, view.Episode)
 		if play.exists {
 			attrs += fmt.Sprintf(` data-moves="%s"`, play.moves)
 		}
@@ -425,6 +434,53 @@ func freeTheBlockResults(players []ftbPlayer) []freeTheBlockResult {
 	return out
 }
 
+// serveFreeTheBlockFreePlay generates a seeded Free Play board and serves the standalone page.
+func (s *Server) serveFreeTheBlockFreePlay(c *gin.Context) {
+	diff := freetheblock.NormalizeDifficulty(c.Query("difficulty"))
+	seed := strings.TrimSpace(c.Query("seed"))
+	if seed == "" || len(seed) > 64 {
+		seed = randomSeedHex()
+	}
+	puzzle, err := freetheblock.Generate(diff, seed)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "could not generate puzzle")
+		return
+	}
+	raw, err := json.Marshal(puzzle)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "could not encode puzzle")
+		return
+	}
+	attrs := fmt.Sprintf(` data-free-play="1" data-puzzle="%s"`, html.EscapeString(string(raw)))
+	s.serveFreeTheBlockBoard(c, attrs)
+}
+
+// freeTheBlockFreePuzzle generates a new seeded Easy/Medium/Hard puzzle for Free Play.
+func (s *Server) freeTheBlockFreePuzzle(c *gin.Context) {
+	data, ok := s.siteData(c)
+	if !ok {
+		return
+	}
+	if lockURL, _, err := s.freePlayLock(c.Request.Context(), data, freeKindFreeTheBlock); err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	} else if lockURL != "" {
+		c.JSON(http.StatusConflict, errorResponse{Error: "finish your open season game first"})
+		return
+	}
+	diff := freetheblock.NormalizeDifficulty(c.Query("difficulty"))
+	seed := strings.TrimSpace(c.Query("seed"))
+	if seed == "" || len(seed) > 64 {
+		seed = randomSeedHex()
+	}
+	puzzle, err := freetheblock.Generate(diff, seed)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not generate puzzle"})
+		return
+	}
+	c.JSON(http.StatusOK, puzzle)
+}
+
 // serveFreeTheBlockBoard sends the standalone game page; attrs (data-action etc.) go on <body> for the script.
 func (s *Server) serveFreeTheBlockBoard(c *gin.Context, attrs string) {
 	page, err := siteFiles.ReadFile("site/assets/free-the-block.html")
@@ -432,6 +488,7 @@ func (s *Server) serveFreeTheBlockBoard(c *gin.Context, attrs string) {
 		c.Status(http.StatusNotFound)
 		return
 	}
+	c.Header("Cache-Control", "no-store")
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(strings.Replace(string(page), "<body>", "<body"+attrs+">", 1)))
 }
 

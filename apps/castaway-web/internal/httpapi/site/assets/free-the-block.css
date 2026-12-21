@@ -1,6 +1,21 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #2f5d3a; color: #2b2418; font: 600 14px/1.3 Futura, "Avenir Next Condensed", "Arial Narrow", sans-serif; -webkit-user-select: none; user-select: none; }
 canvas { display: block; touch-action: none; position: absolute; inset: 0; width: 100%; height: 100%; }
-.hud { position: fixed; top: 0; left: 0; right: 0; padding: max(.6rem, env(safe-area-inset-top)) 1rem .5rem; display: flex; justify-content: space-between; letter-spacing: .14em; text-transform: uppercase; border-bottom: 2px solid #2b2418; background: #ece6d6; pointer-events: none; }
+.hud { position: fixed; top: 0; left: 0; right: 0; padding: max(.5rem, env(safe-area-inset-top)) .8rem .45rem; display: flex; align-items: center; justify-content: space-between; gap: .5rem; letter-spacing: .12em; text-transform: uppercase; border-bottom: 2px solid #2b2418; background: #ece6d6; pointer-events: none; z-index: 3; }
+.hud-left, .hud-btns { display: inline-flex; align-items: center; gap: .45rem; pointer-events: auto; }
+.hud-back { color: #2b2418; text-decoration: none; font-size: .75rem; letter-spacing: .08em; }
+.hud-back:hover { text-decoration: underline; }
+.mode-pill { display: inline-block; padding: .12rem .5rem; font-size: .68rem; letter-spacing: .1em; border: 2px solid #2b2418; border-radius: 999px; background: #c8372d; color: #ece6d6; }
+body[data-free-play="1"] .mode-pill { background: #1e6b6b; color: #f2f7f6; }
+.diff-bar { position: fixed; z-index: 3; left: 50%; bottom: max(.75rem, env(safe-area-inset-bottom)); transform: translateX(-50%); display: inline-flex; align-items: center; gap: .35rem; background: #ece6d6; border: 2px solid #2b2418; box-shadow: 3px 3px 0 #2b2418; padding: .28rem .45rem; }
+.diff-bar.hidden, .diff-picker.hidden, .seed-meta.hidden { display: none; }
+.diff-picker { display: flex; justify-content: center; gap: .4rem; margin: .75rem 0 .4rem; }
+.diff-btn { font: 600 .75rem Futura, "Avenir Next Condensed", "Arial Narrow", sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #2b2418; background: #ece6d6; border: 2px solid #2b2418; padding: .25rem .6rem; cursor: pointer; }
+.diff-btn.active { background: #1e6b6b; color: #f2f7f6; }
+.diff-btn:disabled { opacity: .5; cursor: wait; }
+.seed-tag { font-size: .7rem; letter-spacing: .08em; color: #5b513f; padding-left: .25rem; }
+.seed-meta { font-size: .82rem; color: #5b513f; }
+.back-note { margin-top: .75rem !important; font-size: .85rem; }
+.back-note a { color: #2b2418; }
 .hud b { font-variant-numeric: tabular-nums; margin-left: .35rem; color: #c8372d; }
 .toast { position: fixed; left: 50%; bottom: max(1.2rem, env(safe-area-inset-bottom)); transform: translateX(-50%); background: #ece6d6; border: 2px solid #2b2418; box-shadow: 3px 3px 0 #2b2418; padding: .4rem .9rem; text-transform: uppercase; letter-spacing: .12em; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap; }
 .toast.show { opacity: 1; }
@@ -18,7 +33,7 @@ button.primary:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #2
 .stamp.balls { color: #2f5fa8; border-color: #2f5fa8; transform: rotate(5deg); --r: 5deg; }
 .stamp:nth-child(2) { --r: 4deg; } .stamp:nth-child(3) { --r: -3deg; }
 @keyframes stamp { 0% { opacity: 0; transform: scale(3) rotate(var(--r, -6deg)); } 60% { opacity: 1; transform: scale(.9) rotate(var(--r, -6deg)); } 100% { opacity: 1; transform: scale(1) rotate(var(--r, -6deg)); } }
-.banner { position: fixed; z-index: 2; top: calc(max(.6rem, env(safe-area-inset-top)) + 2.2rem); left: 50%; transform: translateX(-50%); background: #e8b923; border: 2px solid #2b2418; box-shadow: 3px 3px 0 #2b2418; padding: .2rem .8rem; text-transform: uppercase; letter-spacing: .16em; font-size: .8rem; pointer-events: none; }
+.banner { position: fixed; z-index: 2; top: calc(max(.6rem, env(safe-area-inset-top)) + 2.3rem); left: 50%; transform: translateX(-50%); background: #1e6b6b; color: #f2f7f6; border: 2px solid #2b2418; box-shadow: 3px 3px 0 #2b2418; padding: .2rem .8rem; text-transform: uppercase; letter-spacing: .14em; font-size: .75rem; pointer-events: none; }
 .banner.hidden { display: none; }
 .pop { position: fixed; z-index: 2; left: 50%; bottom: 12%; transform: translateX(-50%); font-size: 2rem; text-transform: uppercase; letter-spacing: .1em; color: #c8372d; text-shadow: 3px 3px 0 #2b2418; opacity: 0; pointer-events: none; white-space: nowrap; }
 .pop.go { animation: pop 1.8s ease-out both; }
