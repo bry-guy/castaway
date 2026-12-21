@@ -29,23 +29,23 @@ type sitePageData struct {
 	Profile            *profileView
 	Seasons            []seasonSummary
 	SeasonName         string // set when showing a past season's scoreboard
+	CurrentSeasonName  string // current season display name on /games
 	NoBonus            bool   // past season with no bonus points (bonuses started in Season 50)
 	NoTribe            bool   // past season without tribes (tribes started in Season 50)
 	Games              []castawordleGameView
 	Episodes           []castawordleEpisodeOption
 	Game               *castawordleGameView
+	FreeCastawordle    *freeCastawordleView
+	FreeScramble       *freeScrambleView
+	FreePlayGames      []freePlayCard
 	Button             *buttonView
 	Scramble           *scrambleView
 	Track              *trackView
 	FreeTheBlock       *freeTheBlockView
 	Tilt               *tiltView
-	TiltFreePlay       bool // a Tilt Table game has closed: free play is open
 	Stack              *stackView
 	Hold               *holdView
-	HoldFreePlay       bool // an admin, or a Hold the Line game has closed: free play is open
 	Fire               *fireView
-	FireFreePlay       bool // a Fire Making game has closed: free play is open
-	StackFreePlay      bool // a Stack 'Em Up game has closed: free play is open
 	Champion           *championView
 	GameEpisodes       []gameEpisode
 	TestGames          []gameEntry
@@ -58,10 +58,10 @@ type sitePageData struct {
 
 func loginReturnTo(candidate string) string {
 	// Old /castawordle links still return there (it redirects to /games).
-	if candidate == "/games" || candidate == "/me" || candidate == "/games/button" || candidate == "/games/scramble" || candidate == "/games/champion" || candidate == "/games/tilt-table" || candidate == "/games/stack-em-up" || candidate == "/games/hold-the-line" || candidate == "/games/fire-making" || candidate == "/castawordle" || candidate == "/button" {
+	if candidate == "/games" || candidate == "/me" || candidate == "/games/button" || candidate == "/games/scramble" || candidate == "/games/champion" || candidate == "/games/castawordle" || candidate == "/games/inside-track" || candidate == "/games/free-the-block" || candidate == "/games/tilt-table" || candidate == "/games/stack-em-up" || candidate == "/games/hold-the-line" || candidate == "/games/fire-making" || candidate == "/castawordle" || candidate == "/button" {
 		return candidate
 	}
-	for _, prefix := range []string{"/games/castawordle/", "/games/button/", "/games/scramble/", "/games/tilt-table/", "/games/stack-em-up/", "/games/hold-the-line/", "/games/fire-making/", "/castawordle/", "/button/", "/players/"} {
+	for _, prefix := range []string{"/games/castawordle/", "/games/button/", "/games/scramble/", "/games/inside-track/", "/games/free-the-block/", "/games/tilt-table/", "/games/stack-em-up/", "/games/hold-the-line/", "/games/fire-making/", "/castawordle/", "/button/", "/players/"} {
 		if suffix, ok := strings.CutPrefix(candidate, prefix); ok {
 			if id, err := uuid.Parse(suffix); err == nil {
 				return prefix + id.String()
