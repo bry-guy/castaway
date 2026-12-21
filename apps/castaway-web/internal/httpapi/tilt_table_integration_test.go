@@ -61,9 +61,11 @@ func TestTiltTable(t *testing.T) {
 	}
 	at := func(d time.Duration) { now = opens.Add(time.Hour + d) } // everyone plays an hour after it opens
 
-	// No game yet, and no free play until one closes.
+	// No game yet: free play is available immediately, unscored.
 	serve("GET", "/games/tilt-table", "", "fast", 303)
-	serve("GET", "/games/tilt-table?practice=1", "", "fast", 303)
+	if page := serve("GET", "/games/tilt-table?practice=1", "", "fast", 200); !strings.Contains(page, "tilt-table.js") || strings.Contains(page, "data-action") {
+		t.Fatalf("immediate free play board: %s", page)
+	}
 	if page := serve("GET", "/games/tilt-table?practice=1", "", "admin", 200); !strings.Contains(page, "tilt-table.js") || strings.Contains(page, "data-action") {
 		t.Fatalf("admin test board: %s", page) // admins can always test, unscored
 	}
@@ -117,6 +119,10 @@ func TestTiltTable(t *testing.T) {
 	at(30*time.Second + 40*time.Millisecond)
 	if res := progress("fast", 7, 1, 200); !strings.Contains(res, `"time":"0:30.0"`) || !strings.Contains(res, `"aces":2`) {
 		t.Fatalf("finish: %s", res)
+	}
+	// Once fast finishes the open season game, free play unlocks immediately even before cutoff.
+	if page := serve("GET", "/games/tilt-table?practice=1", "", "fast", 200); !strings.Contains(page, "tilt-table.js") || strings.Contains(page, "data-action") {
+		t.Fatalf("free play unlocked after finishing season run: %s", page)
 	}
 	progress("fast", 7, 2, 409) // locked
 	if page := serve("GET", gameURL, "", "fast", 200); !strings.Contains(page, "Your time: 0:30.0 · 1 rollback · 2 aces") || strings.Contains(page, "data-action") {
