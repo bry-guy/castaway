@@ -9,7 +9,10 @@ if (form) {
   const tray = form.querySelector(".scramble-tray");
   const tiles = [...tray.querySelectorAll(".scramble-tile")];
   const status = form.querySelector(".scramble-status");
-  const key = `scramble:${form.action}`;
+  const freePlay = form.dataset.freePlay === "1";
+  const key = freePlay ? `scramble:free:${form.dataset.seed || ""}` : `scramble:${form.action}`;
+  let wrongCount = Number(form.querySelector(".scramble-wrong")?.textContent || "0") || 0;
+  let solved = false;
   let placed = JSON.parse(localStorage.getItem(key) || "null") || slots.map(() => null); // slot → tile index
 
   const render = () => {
@@ -120,12 +123,14 @@ if (form) {
   const misses = ["Not quite. The tribe waits.", "Not it. Dig deeper.", "No fire yet.", "Keep working."];
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (solved) return;
     if (placed.includes(null)) {
       status.textContent = "Fill every slot first.";
       return;
     }
     const guess = placed.map((t) => tiles[t].textContent).join("");
-    fetch(form.action, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ guess }) })
+    const payload = freePlay ? { guess, token: form.dataset.token, wrong_checks: wrongCount } : { guess };
+    fetch(form.action, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
       .then((response) => response.json().then((body) => ({ ok: response.ok, body })))
       .then(({ ok, body }) => {
         if (!ok) {
@@ -133,10 +138,18 @@ if (form) {
           return;
         }
         if (body.solved) {
+          solved = true;
           localStorage.removeItem(key);
+          if (freePlay) {
+            const best = body.best ? ` · Free play ${body.best.toLowerCase()} (unscored)` : " · Free play (not scored)";
+            status.textContent = `Solved "${body.phrase}" in ${body.time}${best} 🔥`;
+            form.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+            return;
+          }
           window.location.reload();
           return;
         }
+        wrongCount = body.wrong_checks;
         form.querySelector(".scramble-wrong").textContent = body.wrong_checks;
         status.textContent = misses[(body.wrong_checks - 1) % misses.length];
       });
@@ -145,6 +158,7 @@ if (form) {
   const clock = form.querySelector(".scramble-clock");
   const started = Number(form.dataset.started);
   const tick = () => {
+    if (solved) return;
     const s = Math.max(0, Math.floor((Date.now() - started) / 1000));
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = String(s % 60).padStart(2, "0");
     clock.textContent = h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
