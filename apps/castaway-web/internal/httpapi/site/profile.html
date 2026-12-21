@@ -20,7 +20,7 @@
 {{if .Champion}}<section class="profile-card" aria-labelledby="champion-heading"><h2 id="champion-heading">Champion</h2>
 <ul class="season-list">{{range $i, $p := .Champion}}<li><span>{{if $i}}{{$p.Name}}{{else}}<b>{{$p.Name}}</b>{{end}}</span><span class="muted">{{$p.PickedAt.Format "Jan 2"}}</span></li>{{end}}</ul></section>{{end}}
 </div>
-{{if .Games}}<section aria-labelledby="games-heading"><h2 id="games-heading">Games</h2>
+{{if .Games}}<section aria-labelledby="games-heading"><h2 id="games-heading">Season games</h2>
 <ul class="season-list">{{range .Games}}<li><span><a href="{{.URL}}">Episode {{.Episode}} · {{.Kind}}</a></span><span class="muted">{{.Result}}</span></li>{{end}}</ul></section>{{end}}
 <section aria-labelledby="seasons-heading"><h2 id="seasons-heading">Seasons</h2>
 <ul class="season-list">{{range .Seasons}}<li{{if .Selected}} aria-current="page"{{end}}><span><a href="/players/{{.ParticipantID}}">{{.InstanceName}}</a>{{if .Current}} <span class="badge">Current</span>{{end}}</span>

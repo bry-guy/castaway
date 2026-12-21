@@ -26,6 +26,8 @@ const MAX_TILT = 40 * DEG, DEAD = 0.5 * DEG; // phone roll used, and ignored jit
 let FALL_TILT = 45 * DEG;                 // the tower starts sliding past this, from level in the world: sticky, it barely slides
 const HOLD_S = 3, PRACTICE_S = 180;
 const SCORED_WORD = "SURVIVOR", PRACTICE_WORD = "ISLAND";
+const FREE_WORDS = ["SURVIVOR", "OUTWIT", "OUTPLAY", "OUTLAST", "IMMUNITY", "TRIBAL", "CASTAWAY", "ALLIANCE", "BLINDSIDE", "TORCHES", "COUNCIL", "REWARDS", "MERGED", "IDOLS", "CAMPING", "COCONUT", "BAMBOO", "FLINTS", "EXILED", "VICTORY"];
+let runSeed = 0, freeWord = SCORED_WORD;
 const RACK = { x: 0.34, y: 0.8, pitch: 0.1 }; // the slotted rack, top right: slot 0 (the one you pull) at the bottom
 const VIEW = { x0: -0.32, x1: 0.46, y0: 0, y1: 1.62 };
 const DEBUG = location.search.includes("debug");
@@ -119,7 +121,11 @@ let s, word, phase = "intro", drops = 0, runStart = 0, runEnd = 0, practiceEnd =
 let gone = null; // the tray and balls after they rolled off the stand: { x, y, vx, vy, ang, spin, t }
 let block = null, lift = 0, liftV = 0; // the block in hand ({ id, letter, x, y, tx, ty, home }); the rack's drop
 function setup(practice) {
-  word = practice ? PRACTICE_WORD : SCORED_WORD;
+  if (!practice && !ACTION) {
+    runSeed = ((Math.random() * 2 ** 32) >>> 0) || 1;
+    freeWord = FREE_WORDS[runSeed % FREE_WORDS.length];
+  }
+  word = practice ? PRACTICE_WORD : (ACTION ? SCORED_WORD : freeWord);
   s = { psi: 0, psiV: 0, th: 0, thV: 0, sv: 0, phi: s?.phi ?? 0, stack: [] }; gone = null;
   flying = []; dropping = null; block = null; lift = 0; holdFrom = 0; clearFallen(); hud();
 }
@@ -390,6 +396,17 @@ function finish(saved) {
   hud(); $("time").textContent = fmt(time);
   let official = null; // the server's clock is the one that counts
   saved.then((res) => { if (res?.time) { official = res.time; $("final").textContent = $("time").textContent = res.time; } });
+  const freeSaved = !ACTION ? fetch("/games/free-play/runs", {
+    method: "POST", keepalive: true, credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      game_kind: "stack_em_up",
+      seed: runSeed.toString(16),
+      solved: true,
+      duration_ms: Math.round(time),
+      details: { word, drops },
+    }),
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null);
   // a scored run says "Done +1" only once the server has taken the finish
   Promise.all([saved, new Promise((ok) => setTimeout(ok, 900))]).then(([res]) => {
     const kept = !ACTION || !!res;
@@ -402,7 +419,14 @@ function finish(saved) {
       navigator.vibrate?.(25);
     }, 400 + i * 420));
     setTimeout(() => {
-      $("summary").textContent = !kept ? "Not saved: see the note below, then reload." : `${drops} ${drops === 1 ? "drop" : "drops"}` + (ACTION ? ". Fastest +3 and second +2 when it closes." : ". Free play: not scored.");
+      if (!kept) { $("summary").textContent = "Not saved: see the note below, then reload."; return; }
+      const base = `${drops} ${drops === 1 ? "drop" : "drops"}`;
+      if (ACTION) { $("summary").textContent = `${base}. Fastest +3 and second +2 when it closes.`; return; }
+      const seedTag = ` · ${word} (#${runSeed.toString(16)})`;
+      $("summary").textContent = `${base}${seedTag} · Free play (not scored).`;
+      freeSaved.then((r) => {
+        if (r && r.best) $("summary").textContent = `${base}${seedTag} · Free play ${r.best.toLowerCase()} (unscored).`;
+      });
     }, 600 + stamps.length * 420);
   });
 }
@@ -549,9 +573,18 @@ $("ready").onclick = () => startCountdown();
 $("level").onclick = () => { level(); pop("Level"); };
 $("again").onclick = () => { $("done").classList.add("hidden"); startPractice(); };
 if (ACTION) {
+  const ep = DATA.episode ? `Episode ${DATA.episode} · ` : "";
+  if ($("eyebrow")) $("eyebrow").textContent = `${ep}Season challenge · Scored`;
+  if ($("modePill")) $("modePill").textContent = "Season · Scored";
+  if ($("leaveLink")) $("leaveLink").href = ACTION;
   $("again").textContent = "See results"; $("again").onclick = () => location.reload();
   $("hint").textContent = RESUME ? "Your run is under way: the clock kept running, and any blocks on the tray fell when you left (a drop)."
     : "Scored, one run: practice up to 3 minutes, then the clock runs until SURVIVOR stands, even if you leave.";
+} else {
+  if ($("eyebrow")) $("eyebrow").textContent = "Free play · For fun";
+  if ($("modePill")) $("modePill").textContent = "Free play · For fun";
+  $("how").textContent = "Tilt your phone to keep the tray balanced on its two balls. Pull blocks from the rack and stack a random Survivor word each run. Tip too far or stack past an edge and it all falls.";
+  $("hint").textContent = "Free play (not scored): random word & tower height every run.";
 }
 
 if (DEBUG) { // desktop testing: arrows tilt the phone a degree at a time; the mouse stacks

@@ -330,7 +330,7 @@ func (s *Server) loadStackPlay(ctx context.Context, q rowQuerier, dbID int64, di
 }
 
 // stackPage: the scored game while it is open and the player hasn't finished, otherwise their run or the results.
-// Free play (?practice=1) opens to players only once a game has closed; admins can always use it to test.
+// Free play (?practice=1) is open immediately unless the user has an open, unfinished season game.
 func (s *Server) stackPage(c *gin.Context) {
 	data, ok := s.siteData(c)
 	if !ok {
@@ -338,16 +338,13 @@ func (s *Server) stackPage(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	if c.Param("gameID") == "" && c.Query("practice") == "1" {
-		free, err := data.Admin, error(nil)
-		if !free {
-			free, err = s.stackFreePlay(ctx)
-		}
+		lockURL, _, err := s.freePlayLock(ctx, data, freeKindStackEmUp)
 		if err != nil {
 			c.String(http.StatusInternalServerError, "could not load the page")
 			return
 		}
-		if free {
-			s.serveStackBoard(c, "")
+		if lockURL == "" {
+			s.serveStackBoard(c, ` data-free-play="1"`)
 			return
 		}
 	}
@@ -374,7 +371,7 @@ func (s *Server) stackPage(c *gin.Context) {
 		return
 	}
 	if view.Open && play.finished == nil {
-		attrs := fmt.Sprintf(` data-action="/games/stack-em-up/%s"`, view.ID)
+		attrs := fmt.Sprintf(` data-action="/games/stack-em-up/%s" data-episode="%d"`, view.ID, view.Episode)
 		if play.exists {
 			attrs += fmt.Sprintf(` data-resume="1" data-height="%d" data-drops="%d" data-elapsed="%d"`,
 				play.height, play.drops, s.now().Sub(play.started).Milliseconds())
@@ -521,14 +518,6 @@ func (s *Server) stackProgress(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// stackFreePlay says whether any Stack 'Em Up game has closed.
-func (s *Server) stackFreePlay(ctx context.Context) (bool, error) {
-	var free bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM stack_games g JOIN instances i ON i.id = g.instance_id
-		WHERE i.public_id = $1 AND g.cutoff_at <= $2)`, s.public.InstanceID, s.now()).Scan(&free)
-	return free, err
-}
-
 // addStackGames lists an instance's Stack 'Em Up games on /games.
 func (s *Server) addStackGames(ctx context.Context, data *sitePageData, instanceID string) error {
 	rows, err := s.pool.Query(ctx, `SELECT g.public_id::text, g.episode_number, g.opens_at, g.cutoff_at, g.resolved_at IS NOT NULL
@@ -547,7 +536,6 @@ func (s *Server) addStackGames(ctx context.Context, data *sitePageData, instance
 			return err
 		}
 		data.addGame(&episode, gameEntry{Kind: "Stack 'Em Up", Name: "Stack 'Em Up", URL: "/games/stack-em-up/" + id, Badge: "Scored", Status: gameStatus(now, opens, cutoff, resolved)})
-		data.StackFreePlay = data.StackFreePlay || !now.Before(cutoff)
 	}
 	return rows.Err()
 }

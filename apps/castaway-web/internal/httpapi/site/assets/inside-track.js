@@ -9,12 +9,27 @@ const CH = 2 * R + 0.03;                       // chute width
 const COL = { x0: -1.06, x1: -1.06 + CH, top: 2.3 }; // the rack's upright column
 const TRACK_W = 0.36, DEG = Math.PI / 180;
 const COLORS = ["#c8372d", "#e8b923", "#2f5fa8"];
-// red tilts 2/3 as far as blue
-const TRACKS = [(-25 * 2) / 3 * DEG, 0, 25 * DEG].map((a, i) => {
+// red tilts 2/3 as far as blue in scored mode; free play varies track angles, lengths, and colors per seed
+const SCORED_TRACKS = [(-25 * 2) / 3 * DEG, 0, 25 * DEG].map((a, i) => {
   const len = a < 0 ? 1.45 : a > 0 ? 1.09 : 1.72, // blue a quarter shorter than red
     ux = Math.sin(a), uy = Math.cos(a), o = [0, PAD.y1];
   return { a, len, ux, uy, o, color: COLORS[i], cup: [o[0] + ux * (len - 0.17), o[1] + uy * (len - 0.17)] };
 });
+function mulberry32(a) {
+  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function makeFreeTracks(seed) {
+  const r = mulberry32(seed >>> 0);
+  const angles = [(-25 + r() * 11) * DEG, (-4 + r() * 8) * DEG, (14 + r() * 11) * DEG];
+  const lens = [1.1 + r() * 0.52, 1.35 + r() * 0.38, 1.05 + r() * 0.55];
+  const cols = [...COLORS];
+  for (let i = cols.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [cols[i], cols[j]] = [cols[j], cols[i]]; }
+  return angles.map((a, i) => {
+    const len = lens[i], ux = Math.sin(a), uy = Math.cos(a), o = [0, PAD.y1];
+    return { a, len, ux, uy, o, color: cols[i], cup: [o[0] + ux * (len - 0.17), o[1] + uy * (len - 0.17)] };
+  });
+}
+let TRACKS = SCORED_TRACKS, runSeed = 0;
 const TABLE_H = 0.6, G = 9.8;
 const ROLL = (v) => 1.08 + 0.18 * v;  // foam rolling resistance
 const SAND = 6;                      // sand stops a ball fast
@@ -65,6 +80,12 @@ function report(finished = false) {
 // Ball: { x, y, vx, vy, h (height above ground), vh, level: rack|table|air|ground|cup, spin }
 let balls, cur, cups, gate, wait, done, phase, playing = false, path = [];
 function reset() {
+  if (!ACTION) {
+    runSeed = ((Math.random() * 2 ** 32) >>> 0) || 1;
+    TRACKS = makeFreeTracks(runSeed);
+  } else {
+    TRACKS = SCORED_TRACKS;
+  }
   balls = []; cups = [null, null, null]; cur = null; done = false; path = []; gate = 0; wait = 0.6;
   const practice = RESUME ? 0 : PRACTICE_N, rack = RACK_N - (RESUME ? BASE_USED : 0) + practice;
   if (RESUME) { phase = "game"; banner(false); } else { phase = "practice"; banner(true); pop("Practice!"); }
@@ -245,8 +266,20 @@ function step(dt) {
 }
 function finish() {
   report(true);
+  const left = RACK_N - used(), pts = cupCount() + (cupCount() === 3 ? left : 0);
+  const freeSaved = !ACTION ? fetch("/games/free-play/runs", {
+    method: "POST", keepalive: true, credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      game_kind: "inside_track",
+      seed: runSeed.toString(16),
+      solved: cupCount() === 3,
+      score: pts,
+      details: { cups: cupCount(), balls_left: left },
+    }),
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null);
   setTimeout(() => {
-    const left = RACK_N - used(), stamps = [...cups.filter(Boolean).map(() => ["+1", "cup"]), ...(left ? [[`+${left}`, "balls"]] : [])];
+    const stamps = [...cups.filter(Boolean).map(() => ["+1", "cup"]), ...(left ? [[`+${left}`, "balls"]] : [])];
     const row = $("stamps"); row.textContent = ""; $("final").textContent = "0"; $("finalRolls").textContent = "";
     $("done").classList.remove("hidden");
     let total = 0;
@@ -256,7 +289,15 @@ function finish() {
       $("done").querySelector(".card").animate([{ transform: "translate(0,0)" }, { transform: "translate(-3px,3px)" }, { transform: "translate(2px,-1px)" }, { transform: "translate(0,0)" }], { duration: 180 });
       navigator.vibrate?.(25);
     }, 500 + i * 450));
-    setTimeout(() => { $("finalRolls").textContent = `${cupCount()} cups + ${left} balls left`; }, 700 + stamps.length * 450);
+    setTimeout(() => {
+      const base = `${cupCount()} cups + ${left} balls left`;
+      if (ACTION) { $("finalRolls").textContent = `${base} · Season score saved.`; return; }
+      const seedTag = ` · seed #${runSeed.toString(16)}`;
+      $("finalRolls").textContent = `${base}${seedTag} · Free play (not scored).`;
+      freeSaved.then((res) => {
+        if (res && res.best) $("finalRolls").textContent = `${base}${seedTag} · Free play ${res.best.toLowerCase()} (unscored).`;
+      });
+    }, 700 + stamps.length * 450);
   }, 700);
 }
 
@@ -409,6 +450,17 @@ if (DEBUG) window.__it = {
   start: () => { $("intro").classList.add("hidden"); playing = true; },
 };
 $("go").onclick = () => { $("intro").classList.add("hidden"); playing = true; };
-if (ACTION) { $("again").textContent = "See results"; $("again").onclick = () => location.reload(); } else $("again").onclick = () => reset();
+if (ACTION) {
+  const ep = document.body.dataset.episode ? `Episode ${document.body.dataset.episode} · ` : "";
+  if ($("eyebrow")) $("eyebrow").textContent = `${ep}Season challenge · Scored`;
+  if ($("modePill")) $("modePill").textContent = "Season · Scored";
+  if ($("leaveLink")) $("leaveLink").href = ACTION;
+  $("again").textContent = "See results"; $("again").onclick = () => location.reload();
+} else {
+  if ($("eyebrow")) $("eyebrow").textContent = "Free play · For fun";
+  if ($("modePill")) $("modePill").textContent = "Free play · For fun";
+  if ($("introNote")) $("introNote").textContent = "Free play (not scored): random track angles & lengths every run.";
+  $("again").textContent = "New layout"; $("again").onclick = () => reset();
+}
 resize(); reset(); requestAnimationFrame(frame);
 }
