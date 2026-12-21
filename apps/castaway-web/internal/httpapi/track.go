@@ -311,25 +311,32 @@ func (s *Server) loadTrackPlay(ctx context.Context, dbID int64, discordID string
 }
 
 // insideTrackPage: the game while it's open and the player hasn't finished, otherwise their score or the
-// results. Admins with no open game get the unscored practice board.
+// results. Free play (?practice=1) is open immediately unless the user has an open, unfinished season game.
 func (s *Server) insideTrackPage(c *gin.Context) {
 	data, ok := s.siteData(c)
 	if !ok {
 		return
 	}
-	if c.Param("gameID") == "" && c.Query("practice") == "1" { // free play: unscored board for any signed-in user
-		s.serveTrackBoard(c, "")
-		return
+	ctx := c.Request.Context()
+	if c.Param("gameID") == "" && c.Query("practice") == "1" {
+		lockURL, _, err := s.freePlayLock(ctx, data, freeKindInsideTrack)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "could not load the page")
+			return
+		}
+		if lockURL == "" {
+			s.serveTrackBoard(c, ` data-free-play="1"`)
+			return
+		}
 	}
 	if !data.Allowed {
 		renderSite(c, "home.html", data)
 		return
 	}
-	ctx := c.Request.Context()
 	view, dbID, err := s.loadTrack(c)
 	if errors.Is(err, errScrambleNotFound) {
 		if c.Param("gameID") == "" && data.Admin {
-			s.serveTrackBoard(c, "")
+			s.serveTrackBoard(c, ` data-free-play="1"`)
 			return
 		}
 		if c.Param("gameID") == "" {
@@ -349,7 +356,7 @@ func (s *Server) insideTrackPage(c *gin.Context) {
 		return
 	}
 	if view.Open && !play.finished {
-		attrs := fmt.Sprintf(` data-action="/games/inside-track/%s" data-cups="%d" data-used="%d"`, view.ID, play.mask, play.used)
+		attrs := fmt.Sprintf(` data-action="/games/inside-track/%s" data-episode="%d" data-cups="%d" data-used="%d"`, view.ID, view.Episode, play.mask, play.used)
 		if play.exists {
 			attrs += ` data-resume="1"`
 		}
