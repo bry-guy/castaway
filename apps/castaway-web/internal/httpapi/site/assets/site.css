@@ -143,8 +143,8 @@ castawordle-game { display: block; } .game-help { margin-top: 1.5rem; font-size:
 .free-play-drawer > summary::-webkit-details-marker { display: none; }
 .free-play-drawer > summary::after { content: "▾"; font-size: .9rem; color: var(--muted); margin-left: auto; }
 .free-play-drawer:not([open]) > summary::after { content: "▸"; }
-.game-card.season { border-left: 4px solid #c46a1b; }
-.game-card.season.open { box-shadow: 0 0 0 1px color-mix(in srgb, #c46a1b 45%, transparent); }
+.season-section .game-card { border-left: 4px solid #c46a1b; }
+.season-section .game-card:has(.status-open) { box-shadow: 0 0 0 1px color-mix(in srgb, #c46a1b 45%, transparent); }
 .badge.scored-badge { background: #fdf0dd; color: #8c3f08; border-color: #d99b4e; font-weight: 700; }
 .game-card.free { border-left: 4px solid #1e6b6b; }
 .badge.free-badge { background: #e3f2f2; color: #165959; border-color: #6ab0b0; font-weight: 700; }
