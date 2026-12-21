@@ -530,12 +530,15 @@ function report(finished = false) {
   if (!ACTION) return Promise.resolve(null);
   return save({ stage: finished ? 5 : STEPS[f.phase], outs: f.outs });
 }
+let runSeed = 0;
 function restart() {
-  f = newFire((Math.random() * 2 ** 32) >>> 0); items = []; particles = []; held = null; stroke = null; msg = null; burst = 0; lastSpeed = null;
+  runSeed = ((Math.random() * 2 ** 32) >>> 0) || 1;
+  f = newFire(runSeed); items = []; particles = []; held = null; stroke = null; msg = null; burst = 0; lastSpeed = null;
   show("done", false); phase = "play"; enter("shave");
 }
 function startScored() {
-  f = newFire((Math.random() * 2 ** 32) >>> 0); items = []; particles = []; held = null; stroke = null; msg = null; burst = 0; lastSpeed = null;
+  runSeed = ((Math.random() * 2 ** 32) >>> 0) || 1;
+  f = newFire(runSeed); items = []; particles = []; held = null; stroke = null; msg = null; burst = 0; lastSpeed = null;
   if (RESUME) {
     f.outs = (+DATA.outs || 0) + (+DATA.stage > 1 ? 1 : 0);
     runStart = PAGE_LOAD - (+DATA.elapsed || 0);
@@ -596,8 +599,24 @@ function win() {
   }
   const ms = Math.round(f.t * 1000), prev = best(), isBest = !prev || ms < prev;
   if (isBest) localStorage.setItem(BEST_KEY, ms);
+  const seedHex = runSeed.toString(16);
+  const freeSaved = fetch("/games/free-play/runs", {
+    method: "POST", keepalive: true, credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      game_kind: "fire_making",
+      seed: seedHex,
+      solved: true,
+      duration_ms: ms,
+      details: { outs: f.outs },
+    }),
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   $("final").textContent = fmt(ms);
-  $("summary").textContent = (f.outs ? `${f.outs} restart${f.outs > 1 ? "s" : ""}` : "No restarts") + (prev && !isBest ? ` · best ${fmt(prev)}` : "") + ". Not scored.";
+  const base = (f.outs ? `${f.outs} restart${f.outs > 1 ? "s" : ""}` : "No restarts") + ` · seed #${seedHex}`;
+  $("summary").textContent = base + (prev && !isBest ? ` · best ${fmt(prev)}` : "") + " · Free play (not scored).";
+  freeSaved.then((res) => {
+    if (res && res.best) $("summary").textContent = `${base} · Free play ${res.best.toLowerCase()} (unscored).`;
+  });
   setTimeout(() => { show("done", true); if (isBest) setTimeout(() => { const el = document.createElement("span"); el.className = "stamp ace"; el.textContent = "New best"; row.append(el); }, 400); }, 1600);
 }
 
@@ -1267,13 +1286,20 @@ $("go").onclick = async () => {
 for (const id of ["again", "restart"]) $(id).onclick = () => { sfx.unlock(); restart(); };
 if (ACTION) {
   show("restart", false);
-  $("eyebrow").textContent = "Tribal Council · Scored";
+  const ep = DATA.episode ? `Episode ${DATA.episode} · ` : "";
+  $("eyebrow").textContent = `${ep}Season challenge · Scored`;
+  if ($("modePill")) $("modePill").textContent = "Season · Scored";
+  if ($("leaveLink")) $("leaveLink").href = ACTION;
   $("again").textContent = "See results";
   $("again").onclick = () => location.reload();
   if (!phone && !DEBUG) { /* noGo already replaced the intro card */ }
   else $("hint").textContent = RESUME
     ? "Your run is under way: the clock kept running, and the fire reset to Shavings when you left."
     : "Scored, one run, no practice: the clock starts at Let's go and runs until the rope burns through, even if you leave.";
+} else {
+  $("eyebrow").textContent = "Free play · For fun";
+  if ($("modePill")) $("modePill").textContent = "Free play · For fun";
+  if (phone || DEBUG) $("hint").textContent = "Free play (not scored): random stick mix every run. Your personal best is saved separately from season scores.";
 }
 $("next").onclick = () => { sfx.unlock(); toSpark(); };
 $("sound").onclick = () => {

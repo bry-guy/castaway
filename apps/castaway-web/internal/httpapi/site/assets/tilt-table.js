@@ -26,6 +26,42 @@ const SCORED = {
   colors: COLORS,
 };
 const PRACTICE = { cups: [[0, 1.72]], rails: [[-0.22, 0.95, 0.22, 0.95]], mounds: [], colors: ["#ece6d6"] };
+function mulberry32(a) {
+  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+// Free play generates a fresh passable obstacle board from a seed: three staggered rails with guaranteed
+// >= 0.19 m gaps (ball diameter 0.10 m), optional chute fins, 2–3 randomized mounds, and shuffled colors.
+function makeFreeBoard(seed) {
+  const r = mulberry32(seed >>> 0);
+  const flip = r() < 0.5 ? 1 : -1;
+  const gap = 0.19 + r() * 0.04; // 0.19–0.23 m gap at the open edge
+  const y1 = 0.44 + r() * 0.12, y2 = 0.88 + r() * 0.14, y3 = 1.24 + r() * 0.12;
+  const rails = [];
+  const addRail = (y, side, finDir) => {
+    if (side < 0) {
+      const x = TABLE.x0 + gap;
+      rails.push([x, y, TABLE.x1, y]);
+      if (finDir) rails.push([x, y, x, y + finDir * (0.11 + r() * 0.05)]);
+    } else {
+      const x = TABLE.x1 - gap;
+      rails.push([TABLE.x0, y, x, y]);
+      if (finDir) rails.push([x, y, x, y + finDir * (0.11 + r() * 0.05)]);
+    }
+  };
+  addRail(y1, -flip, r() < 0.75 ? 1 : 0);
+  addRail(y2, flip, r() < 0.75 ? -1 : 0);
+  addRail(y3, -flip, 0);
+  rails.push([-0.13, 1.58, -0.13, 1.875], [0.13, 1.58, 0.13, 1.875]);
+  const mounds = [
+    [(r() - 0.5) * 0.34, (y1 + y2) / 2, 0.022 + r() * 0.012, 0.08 + r() * 0.02],
+    [(r() - 0.5) * 0.34, (y3 + 1.56) / 2, 0.02 + r() * 0.01, 0.075 + r() * 0.02],
+  ];
+  if (r() < 0.5) mounds.push([(r() - 0.5) * 0.28, (y2 + y3) / 2, 0.018 + r() * 0.01, 0.075]);
+  const colors = [...COLORS];
+  for (let i = colors.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [colors[i], colors[j]] = [colors[j], colors[i]]; }
+  return { cups: [[-0.26, 1.72], [0, 1.72], [0.26, 1.72]], rails, mounds, colors };
+}
+let runSeed = 0, freeBoard = SCORED;
 // A mound is a smooth bump: height a·exp(−d²/2s²). It pushes a slow ball round it and bends a fast one's line.
 function moundSlope(x, y) {
   let gx = 0, gy = 0;
@@ -92,7 +128,11 @@ const slope = (deg) => Math.sin(clamp(deg * GAIN, -MAX_TILT, MAX_TILT) * DEG);
 // Ball: { x, y, vx, vy, z (height: table 0, gutter −DROP), vz, level: rack|held|table|air|gutter|hole (in a cup), spin, ang, falls, practice }
 let balls, active, holes, phase = "intro", rollbacks, aces, runStart = 0, runEnd = 0, practiceEnd = 0, held = null, finishedAt = 0;
 function setup(practice) {
-  L = practice ? PRACTICE : SCORED;
+  if (!practice && !ACTION) {
+    runSeed = ((Math.random() * 2 ** 32) >>> 0) || 1;
+    freeBoard = makeFreeBoard(runSeed);
+  }
+  L = practice ? PRACTICE : (ACTION ? SCORED : freeBoard);
   holes = L.cups.map(() => null); active = null; held = null; rollbacks = 0; aces = 0;
   balls = (practice ? [RACK[1]] : RACK).map(([x, y], i) => ({ x, y, vx: 0, vy: 0, z: -0.02, vz: 0, level: "rack", slot: i, spin: 0, ang: 0, falls: 0, practice }));
   hud();
@@ -305,10 +345,21 @@ function finish(saved) {
   hud(); $("time").textContent = fmt(time);
   let official = null; // the server's clock is the one that counts
   saved.then((res) => { if (res?.time) { official = res.time; $("final").textContent = $("time").textContent = res.time; } });
+  const freeSaved = !ACTION ? fetch("/games/free-play/runs", {
+    method: "POST", keepalive: true, credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      game_kind: "tilt_table",
+      seed: runSeed.toString(16),
+      solved: true,
+      duration_ms: Math.round(time),
+      details: { rollbacks, aces },
+    }),
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null);
   setTimeout(() => {
     $("final").textContent = official ?? fmt(time); $("summary").textContent = "";
     const row = $("stamps"); row.textContent = "";
-    const stamps = [["Done +1", ""], ...Array.from({ length: aces }, () => ["Ace +1", "ace"])];
+    const stamps = [[ACTION ? "Done +1" : "Done", ""], ...Array.from({ length: aces }, () => [ACTION ? "Ace +1" : "Ace", "ace"])];
     $("done").classList.remove("hidden");
     stamps.forEach(([txt, kind], i) => setTimeout(() => {
       const el = document.createElement("span"); el.className = `stamp ${kind}`; el.textContent = txt; row.append(el);
@@ -316,8 +367,16 @@ function finish(saved) {
       navigator.vibrate?.(25);
     }, 400 + i * 420));
     setTimeout(() => {
-      $("summary").textContent = `${rollbacks} ${rollbacks === 1 ? "rollback" : "rollbacks"} · ${aces} ${aces === 1 ? "ace" : "aces"}` +
-        (ACTION ? ". Fastest +3 and second +2 when it closes." : ". Free play: not scored.");
+      const base = `${rollbacks} ${rollbacks === 1 ? "rollback" : "rollbacks"} · ${aces} ${aces === 1 ? "ace" : "aces"}`;
+      if (ACTION) {
+        $("summary").textContent = `${base}. Fastest +3 and second +2 when it closes.`;
+        return;
+      }
+      const seedTag = ` · seed #${runSeed.toString(16)}`;
+      $("summary").textContent = `${base}${seedTag} · Free play (not scored).`;
+      freeSaved.then((res) => {
+        if (res && res.best) $("summary").textContent = `${base}${seedTag} · Free play ${res.best.toLowerCase()} (unscored).`;
+      });
     }, 600 + stamps.length * 420);
   }, 900);
 }
@@ -539,9 +598,17 @@ $("ready").onclick = () => startCountdown();
 $("level").onclick = () => { level(); pop("Level"); };
 $("again").onclick = () => { $("done").classList.add("hidden"); startPractice(); };
 if (ACTION) {
+  const ep = DATA.episode ? `Episode ${DATA.episode} · ` : "";
+  if ($("eyebrow")) $("eyebrow").textContent = `${ep}Season challenge · Scored`;
+  if ($("modePill")) $("modePill").textContent = "Season · Scored";
+  if ($("leaveLink")) $("leaveLink").href = ACTION;
   $("again").textContent = "See results"; $("again").onclick = () => location.reload();
   $("hint").textContent = RESUME ? "Your run is under way: the clock kept running. Let's go picks it back up."
     : "Scored, one run: practice up to 3 minutes, then the clock runs until all three are in, even if you leave.";
+} else {
+  if ($("eyebrow")) $("eyebrow").textContent = "Free play · For fun";
+  if ($("modePill")) $("modePill").textContent = "Free play · For fun";
+  $("hint").textContent = "Free play (not scored): every timed run generates a fresh random obstacle layout.";
 }
 
 if (DEBUG) {
