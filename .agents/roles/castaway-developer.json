@@ -1,0 +1,6 @@
+{
+  "description": "Castaway developer: code, tests, and PRs in /sandbox. Push agent/<name> (feature/** is Bryan's), open a PR, and merge with `gh pr merge --auto --squash` once CI passes. Changes under .pi/, .github/, deploy/, and apps/castaway-web/db/migrations/ wait for Bryan. No DB access.",
+  "wants": [
+    "castaway-developer-github"
+  ]
+}
