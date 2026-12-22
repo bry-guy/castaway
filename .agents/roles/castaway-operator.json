@@ -1,0 +1,7 @@
+{
+  "description": "Read-only castaway operator: inspects castaway scoring code and live scoring API data.",
+  "wants": [
+    "castaway-repo-read",
+    "castaway-api-read"
+  ]
+}
