@@ -2595,6 +2595,59 @@ paths:
                   format: date-time
               required:
                 - cutoff_at
+  /instances/{instanceID}/fire-games/{episode}/plays:
+    get:
+      operationId: listFirePlays
+      description: "Admin: every participant's run in an episode's Fire Making game, including players who haven't started, finishers first by time (works while the game is open)."
+      parameters:
+        - name: instanceID
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: episode
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      game_id:
+                        type: string
+                      episode_number:
+                        type: integer
+                        format: int32
+                      opens_at:
+                        type: string
+                        format: date-time
+                      cutoff_at:
+                        type: string
+                        format: date-time
+                      open:
+                        type: boolean
+                      resolved:
+                        type: boolean
+                      plays:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/FirePlay'
+                    required:
+                      - game_id
+                      - episode_number
+                      - opens_at
+                      - cutoff_at
+                      - open
+                      - resolved
+                      - plays
+                  - $ref: '#/components/schemas/ErrorResponse'
   /instances/{instanceID}/free-the-block-games:
     post:
       operationId: createFreeTheBlockGame
@@ -5152,6 +5205,43 @@ components:
           type: string
         message_id:
           type: string
+    FirePlay:
+      type: object
+      required:
+        - participant_id
+        - name
+        - discord_user_id
+        - started
+        - finished
+        - best_stage
+        - outs
+        - time_ms
+      properties:
+        participant_id:
+          type: string
+        name:
+          type: string
+        discord_user_id:
+          type: string
+        started:
+          type: boolean
+        finished:
+          type: boolean
+        best_stage:
+          type: integer
+          format: int32
+        outs:
+          type: integer
+          format: int32
+        time_ms:
+          type: integer
+          format: int64
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
     GetActivityResponse:
       type: object
       required:

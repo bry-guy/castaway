@@ -364,3 +364,101 @@ func TestFireMakingReopenAndEarlyClose(t *testing.T) {
 		fmt.Sprintf(`{"participant_id":%q,"points":1,"reason":"bonus fix"}`, lateID), "admin", 201)
 	serve("PUT", cutoffPath, fmt.Sprintf(`{"cutoff_at":%q}`, extended.Add(time.Hour).Format(time.RFC3339)), "admin", 409)
 }
+
+// GET /instances/:id/fire-games/:episode/plays shows admins every participant's progress while the game is
+// still open (game-results refuses until it resolves): finishers by time, then started runs, then not started.
+func TestFireMakingAdminPlays(t *testing.T) {
+	ctx, pool := integrationPool(t)
+	defer pool.Close()
+	resetDatabase(t, ctx, pool)
+	q := db.New(pool)
+	instance := createInstanceForTest(t, ctx, q, "Fire plays season", 51)
+	instanceID := uuid.UUID(instance.ID.Bytes).String()
+	opens := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
+	cutoff := time.Date(2026, 12, 24, 0, 59, 0, 0, time.UTC)
+	now := opens.Add(time.Hour)
+	for _, user := range []string{"admin", "fast", "slow", "idle"} {
+		player := createParticipantForTest(t, ctx, q, instance.ID, user)
+		if _, err := q.SetParticipantDiscordUserID(ctx, db.SetParticipantDiscordUserIDParams{ID: player.ID, DiscordUserID: pgtype.Text{String: user, Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.Sum256([]byte(user + "-fire-plays"))
+		if _, err := pool.Exec(ctx, `INSERT INTO web_sessions (token_hash, discord_user_id, discord_username, kind, expires_at) VALUES ($1,$2,$2,'browser',$3)`, hash[:], user, now.AddDate(0, 1, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := q.CreateInstanceAdmin(ctx, db.CreateInstanceAdminParams{InstanceID: instance.ID, DiscordUserID: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	const base = "https://castaway.example"
+	router := httpapi.New(pool, httpapi.WithClock(func() time.Time { return now }), httpapi.WithPublic(httpapi.PublicConfig{BaseURL: base, InstanceID: instanceID})).PublicRouter()
+	serve := func(method, path, body, user string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", base)
+		req.AddCookie(&http.Cookie{Name: "castaway_session", Value: user + "-fire-plays"})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s as %s: HTTP %d, want %d: %s", method, path, user, rec.Code, status, rec.Body)
+		}
+		return rec.Body.String()
+	}
+
+	var game struct {
+		ID string `json:"id"`
+	}
+	window := fmt.Sprintf(`{"episode_number":13,"opens_at":%q,"cutoff_at":%q}`, opens.Format(time.RFC3339), cutoff.Format(time.RFC3339))
+	if err := json.Unmarshal([]byte(serve("POST", "/api/instances/"+instanceID+"/fire-games", window, "admin", 200)), &game); err != nil {
+		t.Fatal(err)
+	}
+	gameURL := "/games/fire-making/" + game.ID
+	serve("POST", gameURL+"/progress", `{"stage":1,"outs":0}`, "fast", 200)
+	serve("POST", gameURL+"/progress", `{"stage":1,"outs":0}`, "slow", 200)
+	now = now.Add(30 * time.Second)
+	serve("POST", gameURL+"/progress", `{"stage":3,"outs":1}`, "slow", 200)
+	now = now.Add(60 * time.Second)
+	serve("POST", gameURL+"/progress", `{"stage":5,"outs":0}`, "fast", 200)
+
+	playsPath := "/api/instances/" + instanceID + "/fire-games/13/plays"
+	serve("GET", playsPath, "", "fast", 403)
+	serve("GET", "/api/instances/"+instanceID+"/fire-games/12/plays", "", "admin", 404)
+	var res struct {
+		GameID   string `json:"game_id"`
+		Open     bool   `json:"open"`
+		Resolved bool   `json:"resolved"`
+		Plays    []struct {
+			Name          string `json:"name"`
+			DiscordUserID string `json:"discord_user_id"`
+			Started       bool   `json:"started"`
+			Finished      bool   `json:"finished"`
+			BestStage     int    `json:"best_stage"`
+			Outs          int    `json:"outs"`
+			TimeMS        int64  `json:"time_ms"`
+		} `json:"plays"`
+	}
+	if err := json.Unmarshal([]byte(serve("GET", playsPath, "", "admin", 200)), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.GameID != game.ID || !res.Open || res.Resolved {
+		t.Fatalf("game = %+v, want open unresolved %s", res, game.ID)
+	}
+	var names []string
+	for _, p := range res.Plays {
+		names = append(names, p.Name)
+	}
+	if strings.Join(names, ",") != "fast,slow,admin,idle" {
+		t.Fatalf("plays order = %v, want fast,slow,admin,idle", names)
+	}
+	fast, slow, idle := res.Plays[0], res.Plays[1], res.Plays[3]
+	if !fast.Finished || !fast.Started || fast.BestStage != 5 || fast.TimeMS != 90000 {
+		t.Fatalf("fast = %+v, want finished in 90000 ms", fast)
+	}
+	if !slow.Started || slow.Finished || slow.BestStage != 3 || slow.Outs != 1 || slow.TimeMS != 0 {
+		t.Fatalf("slow = %+v, want started at stage 3 with 1 out", slow)
+	}
+	if idle.Started || idle.Finished || idle.DiscordUserID != "idle" {
+		t.Fatalf("idle = %+v, want not started with discord id", idle)
+	}
+}

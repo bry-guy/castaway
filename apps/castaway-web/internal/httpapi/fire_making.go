@@ -248,6 +248,75 @@ func (s *Server) setFireGameCutoff(c *gin.Context) {
 	c.JSON(http.StatusOK, game)
 }
 
+type firePlayRow struct {
+	ParticipantID string     `json:"participant_id"`
+	Name          string     `json:"name"`
+	DiscordUserID string     `json:"discord_user_id"`
+	Started       bool       `json:"started"`
+	Finished      bool       `json:"finished"`
+	BestStage     int        `json:"best_stage"`
+	Outs          int        `json:"outs"`
+	TimeMS        int64      `json:"time_ms"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+}
+
+// listFirePlays is the admin view of an episode's Fire Making progress: every participant in the instance,
+// including those who haven't started, finishers first by time. Unlike game-results it works while the game is open.
+func (s *Server) listFirePlays(c *gin.Context) {
+	instanceID, ok := parseUUIDPath(c, "instanceID")
+	if !ok || !s.requireInstanceAdminRequest(c, instanceID) {
+		return
+	}
+	episode, ok := parseTrackEpisode(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	var (
+		id, instDBID int64
+		game         tiltGame
+	)
+	err := s.pool.QueryRow(ctx, `SELECT g.id, g.instance_id, g.public_id, g.episode_number, g.opens_at, g.cutoff_at, g.resolved_at IS NOT NULL
+		FROM fire_games g JOIN instances i ON i.id = g.instance_id WHERE i.public_id = $1 AND g.episode_number = $2`, instanceID, episode).
+		Scan(&id, &instDBID, &game.ID, &game.Episode, &game.OpensAt, &game.CutoffAt, &game.Resolved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, errorResponse{Error: "game not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not load game"})
+		return
+	}
+	rows, err := s.pool.Query(ctx, `SELECT p.public_id::text, p.name, COALESCE(p.discord_user_id, ''), fp.started_at, fp.finished_at,
+			COALESCE(fp.best_stage, 0), COALESCE(fp.outs, 0)
+		FROM participants p LEFT JOIN fire_plays fp ON fp.participant_id = p.id AND fp.game_id = $2
+		WHERE p.instance_id = $1
+		ORDER BY fp.finished_at IS NULL, fp.finished_at - fp.started_at, fp.started_at IS NULL, fp.best_stage DESC NULLS LAST, p.name`, instDBID, id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not load plays"})
+		return
+	}
+	plays, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (firePlayRow, error) {
+		var r firePlayRow
+		if err := row.Scan(&r.ParticipantID, &r.Name, &r.DiscordUserID, &r.StartedAt, &r.FinishedAt, &r.BestStage, &r.Outs); err != nil {
+			return r, err
+		}
+		r.Started, r.Finished = r.StartedAt != nil, r.FinishedAt != nil
+		if r.Finished && r.Started {
+			r.TimeMS = r.FinishedAt.Sub(*r.StartedAt).Milliseconds()
+		}
+		return r, nil
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not load plays"})
+		return
+	}
+	now := s.now()
+	c.JSON(http.StatusOK, gin.H{"game_id": game.ID, "episode_number": game.Episode, "opens_at": game.OpensAt, "cutoff_at": game.CutoffAt,
+		"open": !now.Before(game.OpensAt) && now.Before(game.CutoffAt), "resolved": game.Resolved, "plays": plays})
+}
+
 func (s *Server) resolveFireGameRequest(c *gin.Context) {
 	gameID, ok := parseUUIDPath(c, "gameID")
 	if !ok {
