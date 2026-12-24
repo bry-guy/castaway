@@ -1,0 +1,98 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFireCutoffDryRunAndApply(t *testing.T) {
+	var calls []string
+	var sentBody map[string]any
+	call := func(_ context.Context, method, path string, body, out any) error {
+		calls = append(calls, method+" "+path)
+		if b, ok := body.(map[string]any); ok {
+			sentBody = b
+		}
+		if out != nil {
+			raw := `{"id":"game-13","episode_number":13,"opens_at":"2026-12-17T01:00:00Z","cutoff_at":"2026-12-31T00:59:00Z","resolved":false}`
+			return json.Unmarshal([]byte(raw), out)
+		}
+		return nil
+	}
+
+	instance, yes := "inst-51", false
+	cmd := newFireCommand(call, &instance, &yes)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"cutoff", "--episode", "13", "--at", "2026-12-30 19:59"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("dry run called API: %v", calls)
+	}
+	if !strings.Contains(out.String(), "Dry run") || !strings.Contains(out.String(), "2026-12-31T00:59:00Z") {
+		t.Fatalf("unexpected dry run output: %s", out.String())
+	}
+
+	out.Reset()
+	yes = true
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0] != "PUT /instances/inst-51/fire-games/13/cutoff" {
+		t.Fatalf("unexpected calls: %v", calls)
+	}
+	if sentBody["cutoff_at"] != "2026-12-31T00:59:00Z" {
+		t.Fatalf("unexpected cutoff_at: %v", sentBody["cutoff_at"])
+	}
+	if !strings.Contains(out.String(), "game-13") || !strings.Contains(out.String(), "resolved=false") {
+		t.Fatalf("unexpected apply output: %s", out.String())
+	}
+}
+
+func TestFireCloseAppliesCutoffAndResolves(t *testing.T) {
+	var calls []string
+	var cutoffAt string
+	call := func(_ context.Context, method, path string, body, out any) error {
+		calls = append(calls, method+" "+path)
+		if b, ok := body.(map[string]any); ok {
+			if s, ok := b["cutoff_at"].(string); ok {
+				cutoffAt = s
+			}
+		}
+		switch path {
+		case "/instances/inst-51/fire-games/13/cutoff":
+			return json.Unmarshal([]byte(`{"id":"game-13","episode_number":13,"opens_at":"2026-12-17T01:00:00Z","cutoff_at":"2026-12-24T15:00:00Z","resolved":false}`), out)
+		case "/fire-games/game-13/resolve":
+			return json.Unmarshal([]byte(`{"awards":{"p1":4,"p2":3,"p3":0}}`), out)
+		}
+		return nil
+	}
+
+	instance, yes := "inst-51", true
+	cmd := newFireCommand(call, &instance, &yes)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"close", "--episode", "13"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"PUT /instances/inst-51/fire-games/13/cutoff",
+		"POST /fire-games/game-13/resolve",
+	}
+	if strings.Join(calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+	if _, err := time.Parse(time.RFC3339, cutoffAt); err != nil {
+		t.Fatalf("cutoff_at not RFC3339: %q (%v)", cutoffAt, err)
+	}
+	if !strings.Contains(out.String(), "awarded 2 player(s)") {
+		t.Fatalf("unexpected close output: %s", out.String())
+	}
+}

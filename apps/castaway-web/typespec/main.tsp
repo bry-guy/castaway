@@ -138,6 +138,15 @@ op createFireGame(
   @body body: { episode_number: int32; opens_at: utcDateTime; cutoff_at: utcDateTime; },
 ): ButtonGame | ErrorResponse;
 
+/** Admin: move a Fire Making game's cutoff; a future cutoff reopens a resolved game (clearing its prior award ledger) unless manual corrections exist. */
+@route("/instances/{instanceID}/fire-games/{episode}/cutoff")
+@put
+op setFireGameCutoff(
+  @path instanceID: string,
+  @path episode: int32,
+  @body body: { cutoff_at: utcDateTime; },
+): ButtonGame | ErrorResponse;
+
 @route("/fire-games/{gameID}/resolve")
 @post
 op resolveFireGame(@path gameID: string): { awards: Record<int32>; } | ErrorResponse;

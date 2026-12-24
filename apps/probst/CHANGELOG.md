@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `probst fire cutoff --episode N --at "YYYY-MM-DD HH:MM"` moves a Fire Making game's cutoff via `PUT /instances/:id/fire-games/:episode/cutoff` (a future cutoff reopens a resolved game; dry run unless `--yes`); `probst fire close --episode N` closes an open Fire Making game immediately and resolves it.
 - Fire Making: `season apply` creates `fire_making` games (`POST /instances/:id/fire-games`) for weeks set to `type: fire_making`; the scores post renders `games/fire_making.md` from each player's `finished`, `time_ms`, `stage`, `outs` and `place_points`; `next-game.md` shows 🔥; `correct --game fire_making` works.
 - `probst champion picks --instance ID [--at "2026-11-25 20:15"] [--contestant NAME]` shows who held each Pick Your Champion at an ET time (default now): castaway → players, before the lock too (`--json` for the raw result). Reads `GET /instances/:id/champion-picks`.
 - Hold the Line: `season apply` creates `hold_the_line` games (`POST /instances/:id/hold-games`) for weeks set to `type: hold_the_line`; the scores post renders `games/hold_the_line.md` from each player's best `time_ms`, `place_points` and `long_points` (+1 over 15 s); `next-game.md` shows 🪢; `correct --game hold_the_line` works.

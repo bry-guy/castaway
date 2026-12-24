@@ -226,3 +226,141 @@ func TestFireMaking(t *testing.T) {
 		t.Fatalf("scheduled games: %s", list)
 	}
 }
+
+// Reopening a resolved Fire Making game via PUT /instances/:id/fire-games/:episode/cutoff clears its prior
+// resolution activity and award rows so late finishers can complete and re-resolving awards cleanly without
+// double-counting; moving an open game's cutoff to now allows immediate manual close + resolve.
+func TestFireMakingReopenAndEarlyClose(t *testing.T) {
+	ctx, pool := integrationPool(t)
+	defer pool.Close()
+	resetDatabase(t, ctx, pool)
+	q := db.New(pool)
+	instance := createInstanceForTest(t, ctx, q, "Fire reopen season", 51)
+	instanceID := uuid.UUID(instance.ID.Bytes).String()
+	opens := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
+	cutoff := time.Date(2026, 12, 24, 0, 59, 0, 0, time.UTC)
+	now := opens.Add(time.Hour)
+	for _, user := range []string{"admin", "early", "resumer", "late"} {
+		player := createParticipantForTest(t, ctx, q, instance.ID, user)
+		if _, err := q.SetParticipantDiscordUserID(ctx, db.SetParticipantDiscordUserIDParams{ID: player.ID, DiscordUserID: pgtype.Text{String: user, Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.Sum256([]byte(user + "-fire-reopen"))
+		if _, err := pool.Exec(ctx, `INSERT INTO web_sessions (token_hash, discord_user_id, discord_username, kind, expires_at) VALUES ($1,$2,$2,'browser',$3)`, hash[:], user, now.AddDate(0, 1, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := q.CreateInstanceAdmin(ctx, db.CreateInstanceAdminParams{InstanceID: instance.ID, DiscordUserID: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	const base = "https://castaway.example"
+	router := httpapi.New(pool, httpapi.WithClock(func() time.Time { return now }), httpapi.WithPublic(httpapi.PublicConfig{BaseURL: base, InstanceID: instanceID})).PublicRouter()
+	serve := func(method, path, body, user string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", base)
+		req.AddCookie(&http.Cookie{Name: "castaway_session", Value: user + "-fire-reopen"})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s as %s: HTTP %d, want %d: %s", method, path, user, rec.Code, status, rec.Body)
+		}
+		return rec.Body.String()
+	}
+
+	var game struct {
+		ID string `json:"id"`
+	}
+	window := fmt.Sprintf(`{"episode_number":13,"opens_at":%q,"cutoff_at":%q}`, opens.Format(time.RFC3339), cutoff.Format(time.RFC3339))
+	if err := json.Unmarshal([]byte(serve("POST", "/api/instances/"+instanceID+"/fire-games", window, "admin", 200)), &game); err != nil {
+		t.Fatal(err)
+	}
+	gameURL := "/games/fire-making/" + game.ID
+	cutoffPath := "/api/instances/" + instanceID + "/fire-games/13/cutoff"
+
+	// early finishes in 120s; resumer starts and reaches stage 3.
+	serve("POST", gameURL+"/progress", `{"stage":1,"outs":0}`, "early", 200)
+	serve("POST", gameURL+"/progress", `{"stage":1,"outs":0}`, "resumer", 200)
+	now = now.Add(60 * time.Second)
+	serve("POST", gameURL+"/progress", `{"stage":3,"outs":1}`, "resumer", 200)
+	now = now.Add(60 * time.Second)
+	serve("POST", gameURL+"/progress", `{"stage":5,"outs":0}`, "early", 200)
+
+	// Cutoff passes and the game resolves: 1 award row for early (+4).
+	now = cutoff.Add(time.Minute)
+	serve("POST", "/api/fire-games/"+game.ID+"/resolve", "", "admin", 200)
+	var awardRows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM bonus_point_ledger_entries WHERE award_key = 'fire_making'`).Scan(&awardRows); err != nil || awardRows != 1 {
+		t.Fatalf("initial award rows %d, err %v; want 1", awardRows, err)
+	}
+
+	// Non-admin is forbidden; resolved game refuses non-future cutoff; before opens_at is 400.
+	extended := cutoff.Add(7 * 24 * time.Hour)
+	serve("PUT", cutoffPath, fmt.Sprintf(`{"cutoff_at":%q}`, extended.Format(time.RFC3339)), "early", 403)
+	serve("PUT", cutoffPath, fmt.Sprintf(`{"cutoff_at":%q}`, now.Add(-time.Minute).Format(time.RFC3339)), "admin", 409)
+	serve("PUT", cutoffPath, fmt.Sprintf(`{"cutoff_at":%q}`, opens.Add(-time.Minute).Format(time.RFC3339)), "admin", 400)
+
+	// Reopen until next week: clears prior award rows and allows unfinished/new players to play.
+	var reopened struct {
+		ID       string    `json:"id"`
+		CutoffAt time.Time `json:"cutoff_at"`
+		Resolved bool      `json:"resolved"`
+	}
+	if err := json.Unmarshal([]byte(serve("PUT", cutoffPath, fmt.Sprintf(`{"cutoff_at":%q}`, extended.Format(time.RFC3339)), "admin", 200)), &reopened); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.ID != game.ID || reopened.Resolved || !reopened.CutoffAt.Equal(extended) {
+		t.Fatalf("unexpected reopened game: %+v", reopened)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM bonus_point_ledger_entries WHERE award_key = 'fire_making'`).Scan(&awardRows); err != nil || awardRows != 0 {
+		t.Fatalf("award rows after reopen %d, err %v; want 0", awardRows, err)
+	}
+
+	// late beats early in 60s; resumer finishes their existing run; early remains finished.
+	now = now.Add(time.Hour)
+	serve("POST", gameURL+"/progress", `{"stage":5,"outs":0}`, "early", 409)
+	serve("POST", gameURL+"/progress", `{"stage":1,"outs":0}`, "late", 200)
+	now = now.Add(60 * time.Second)
+	serve("POST", gameURL+"/progress", `{"stage":5,"outs":0}`, "late", 200)
+	serve("POST", gameURL+"/progress", `{"stage":5,"outs":1}`, "resumer", 200)
+
+	// Early manual close: move cutoff to now and resolve cleanly without duplicate rows.
+	now = now.Add(time.Minute)
+	serve("PUT", cutoffPath, fmt.Sprintf(`{"cutoff_at":%q}`, now.Format(time.RFC3339)), "admin", 200)
+	serve("POST", "/api/fire-games/"+game.ID+"/resolve", "", "admin", 200)
+
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM bonus_point_ledger_entries WHERE award_key = 'fire_making'`).Scan(&awardRows); err != nil || awardRows != 3 {
+		t.Fatalf("re-resolved award rows %d, err %v; want 3", awardRows, err)
+	}
+	var res struct {
+		Players []struct {
+			Name   string `json:"name"`
+			Place  int    `json:"place"`
+			Points int    `json:"points"`
+		} `json:"players"`
+	}
+	if err := json.Unmarshal([]byte(serve("GET", "/api/instances/"+instanceID+"/game-results/13", "", "admin", 200)), &res); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range res.Players {
+		got = append(got, fmt.Sprintf("%s %d %d", p.Name, p.Place, p.Points))
+	}
+	if want := "late 1 4|early 2 3|resumer 3 1"; strings.Join(got, "|") != want {
+		t.Fatalf("re-resolved results = %q, want %q", strings.Join(got, "|"), want)
+	}
+
+	// Once a manual correction exists on the occurrence, reopening is refused so corrections aren't lost.
+	var occID string
+	if err := pool.QueryRow(ctx, `SELECT o.public_id::text FROM activity_occurrences o JOIN instance_activities a ON a.id = o.activity_id WHERE a.activity_type = 'fire_making' AND a.name = 'Fire Making: Episode 13'`).Scan(&occID); err != nil {
+		t.Fatal(err)
+	}
+	var lateID string
+	if err := pool.QueryRow(ctx, `SELECT public_id::text FROM participants WHERE name = 'late'`).Scan(&lateID); err != nil {
+		t.Fatal(err)
+	}
+	serve("POST", "/api/instances/"+instanceID+"/occurrences/"+occID+"/corrections",
+		fmt.Sprintf(`{"participant_id":%q,"points":1,"reason":"bonus fix"}`, lateID), "admin", 201)
+	serve("PUT", cutoffPath, fmt.Sprintf(`{"cutoff_at":%q}`, extended.Add(time.Hour).Format(time.RFC3339)), "admin", 409)
+}
