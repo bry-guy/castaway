@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
+	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -15,6 +18,24 @@ type fireGameRecord struct {
 	OpensAt  time.Time `json:"opens_at"`
 	CutoffAt time.Time `json:"cutoff_at"`
 	Resolved bool      `json:"resolved"`
+}
+
+type firePlay struct {
+	Name          string `json:"name"`
+	DiscordUserID string `json:"discord_user_id"`
+	Started       bool   `json:"started"`
+	Finished      bool   `json:"finished"`
+	BestStage     int    `json:"best_stage"`
+	Outs          int    `json:"outs"`
+	TimeMS        int64  `json:"time_ms"`
+}
+
+type firePlays struct {
+	GameID   string     `json:"game_id"`
+	CutoffAt time.Time  `json:"cutoff_at"`
+	Open     bool       `json:"open"`
+	Resolved bool       `json:"resolved"`
+	Plays    []firePlay `json:"plays"`
 }
 
 func fireGamePath(instance string, episode int) (string, error) {
@@ -30,6 +51,25 @@ func fireGamePath(instance string, episode int) (string, error) {
 // newFireCommand is `probst fire cutoff|close`: extend/reopen or early-close a Fire Making game via the API.
 func newFireCommand(call apiCall, instance *string, yes *bool) *cobra.Command {
 	fire := &cobra.Command{Use: "fire", Short: "Fire Making admin", Args: cobra.NoArgs}
+
+	var playsEpisode int
+	plays := &cobra.Command{
+		Use:   "plays --episode N",
+		Short: "Show every player's Fire Making progress and who hasn't finished (works while the game is open)",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			p, err := fireGamePath(*instance, playsEpisode)
+			if err != nil {
+				return err
+			}
+			var res firePlays
+			if err := call(c.Context(), "GET", p+"/plays", nil, &res); err != nil {
+				return err
+			}
+			return printFirePlays(c.OutOrStdout(), playsEpisode, res)
+		},
+	}
+	plays.Flags().IntVar(&playsEpisode, "episode", 0, "Episode number")
 
 	var cutoffEpisode int
 	var cutoffAt string
@@ -105,8 +145,48 @@ func newFireCommand(call apiCall, instance *string, yes *bool) *cobra.Command {
 	}
 	closeCmd.Flags().IntVar(&closeEpisode, "episode", 0, "Episode number")
 
-	fire.AddCommand(cutoff, closeCmd)
+	fire.AddCommand(plays, cutoff, closeCmd)
 	return fire
+}
+
+var fireStageNames = map[int]string{1: "Shavings", 2: "Flint", 3: "Blow", 4: "Build", 5: "Rope burned"}
+
+func printFirePlays(out io.Writer, episode int, res firePlays) error {
+	state := "closed, awaiting resolve"
+	switch {
+	case res.Resolved:
+		state = "resolved"
+	case res.Open:
+		state = "open until " + formatEastern(res.CutoffAt) + " ET"
+	}
+	if _, err := fmt.Fprintf(out, "Episode %d Fire Making (%s)\n", episode, state); err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tSTATUS\tSTAGE\tFIRE-OUTS\tDISCORD")
+	var unfinished []string
+	for _, p := range res.Plays {
+		status, stage, outs := "not started", "-", "-"
+		if p.Started {
+			status, stage, outs = "started", fmt.Sprintf("%s (%d/4)", fireStageNames[max(p.BestStage, 1)], min(p.BestStage, 4)), strconv.Itoa(p.Outs)
+		}
+		if p.Finished {
+			d := time.Duration(p.TimeMS) * time.Millisecond
+			status, stage = fmt.Sprintf("finished %d:%04.1f", int(d.Minutes()), (d-d.Truncate(time.Minute)).Seconds()), fireStageNames[5]
+		} else {
+			unfinished = append(unfinished, p.Name)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Name, status, stage, outs, p.DiscordUserID)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	summary := "none"
+	if len(unfinished) > 0 {
+		summary = strings.Join(unfinished, ", ")
+	}
+	_, err := fmt.Fprintf(out, "Unfinished (%d): %s\n", len(unfinished), summary)
+	return err
 }
 
 func formatEastern(t time.Time) string {

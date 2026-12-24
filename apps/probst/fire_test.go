@@ -96,3 +96,31 @@ func TestFireCloseAppliesCutoffAndResolves(t *testing.T) {
 		t.Fatalf("unexpected close output: %s", out.String())
 	}
 }
+
+func TestFirePlaysListsUnfinished(t *testing.T) {
+	var calls []string
+	call := func(_ context.Context, method, path string, _, out any) error {
+		calls = append(calls, method+" "+path)
+		raw := `{"game_id":"game-13","cutoff_at":"2026-12-31T00:59:00Z","open":true,"resolved":false,"plays":[
+			{"name":"Riley","discord_user_id":"1","started":true,"finished":true,"best_stage":5,"outs":2,"time_ms":83400},
+			{"name":"Grant","discord_user_id":"2","started":true,"finished":false,"best_stage":3,"outs":1,"time_ms":0},
+			{"name":"Kenny","discord_user_id":"3","started":false,"finished":false,"best_stage":0,"outs":0,"time_ms":0}]}`
+		return json.Unmarshal([]byte(raw), out)
+	}
+	instance, yes := "inst-51", false
+	cmd := newFireCommand(call, &instance, &yes)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"plays", "--episode", "13"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0] != "GET /instances/inst-51/fire-games/13/plays" {
+		t.Fatalf("unexpected calls: %v", calls)
+	}
+	for _, want := range []string{"open until Wed Dec 30 7:59pm ET", "finished 1:23.4", "Blow (3/4)", "not started", "Unfinished (2): Grant, Kenny"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q:\n%s", want, out.String())
+		}
+	}
+}

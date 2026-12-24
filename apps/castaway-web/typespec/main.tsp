@@ -147,6 +147,24 @@ op setFireGameCutoff(
   @body body: { cutoff_at: utcDateTime; },
 ): ButtonGame | ErrorResponse;
 
+model FirePlay {
+  participant_id: string;
+  name: string;
+  discord_user_id: string;
+  started: boolean;
+  finished: boolean;
+  best_stage: int32;
+  outs: int32;
+  time_ms: int64;
+  started_at?: utcDateTime;
+  finished_at?: utcDateTime;
+}
+
+/** Admin: every participant's run in an episode's Fire Making game, including players who haven't started, finishers first by time (works while the game is open). */
+@route("/instances/{instanceID}/fire-games/{episode}/plays")
+@get
+op listFirePlays(@path instanceID: string, @path episode: int32): { game_id: string; episode_number: int32; opens_at: utcDateTime; cutoff_at: utcDateTime; open: boolean; resolved: boolean; plays: FirePlay[]; } | ErrorResponse;
+
 @route("/fire-games/{gameID}/resolve")
 @post
 op resolveFireGame(@path gameID: string): { awards: Record<int32>; } | ErrorResponse;
