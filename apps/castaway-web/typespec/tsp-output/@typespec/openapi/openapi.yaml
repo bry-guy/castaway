@@ -2558,6 +2558,43 @@ paths:
                 - episode_number
                 - opens_at
                 - cutoff_at
+  /instances/{instanceID}/fire-games/{episode}/cutoff:
+    put:
+      operationId: setFireGameCutoff
+      description: "Admin: move a Fire Making game's cutoff; a future cutoff reopens a resolved game (clearing its prior award ledger) unless manual corrections exist."
+      parameters:
+        - name: instanceID
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: episode
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ButtonGame'
+                  - $ref: '#/components/schemas/ErrorResponse'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cutoff_at:
+                  type: string
+                  format: date-time
+              required:
+                - cutoff_at
   /instances/{instanceID}/free-the-block-games:
     post:
       operationId: createFreeTheBlockGame

@@ -152,6 +152,102 @@ func (s *Server) createFireGame(c *gin.Context) {
 	c.JSON(http.StatusOK, game)
 }
 
+// setFireGameCutoff moves an episode's Fire Making cutoff. Extending a resolved game into the future reopens it
+// by clearing resolved_at and deleting its resolution activity (and cascaded award rows), unless manual
+// corrections exist on that occurrence. Moving an open game's cutoff to now or earlier lets an admin close it early.
+func (s *Server) setFireGameCutoff(c *gin.Context) {
+	instanceID, ok := parseUUIDPath(c, "instanceID")
+	if !ok || !s.requireInstanceAdminRequest(c, instanceID) {
+		return
+	}
+	episode, ok := parseTrackEpisode(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		CutoffAt time.Time `json:"cutoff_at" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, errorResponse{Error: "cutoff_at is required"})
+		return
+	}
+	ctx := c.Request.Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not update game"})
+		return
+	}
+	defer func() {
+		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			requestLogger.Error("rollback fire making cutoff update", "error", err)
+		}
+	}()
+	var (
+		id       int64
+		instDBID int64
+		game     tiltGame
+		resolved bool
+	)
+	err = tx.QueryRow(ctx, `SELECT g.id, g.instance_id, g.public_id, g.episode_number, g.opens_at, g.cutoff_at, g.resolved_at IS NOT NULL
+		FROM fire_games g JOIN instances i ON i.id = g.instance_id
+		WHERE i.public_id = $1 AND g.episode_number = $2 FOR UPDATE OF g`, instanceID, episode).
+		Scan(&id, &instDBID, &game.ID, &game.Episode, &game.OpensAt, &game.CutoffAt, &resolved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, errorResponse{Error: "game not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not load game"})
+		return
+	}
+	cutoff := req.CutoffAt.UTC()
+	if !cutoff.After(game.OpensAt) {
+		c.JSON(http.StatusBadRequest, errorResponse{Error: "cutoff_at must be after opens_at"})
+		return
+	}
+	if resolved {
+		if !cutoff.After(s.now()) {
+			c.JSON(http.StatusConflict, errorResponse{Error: "game is already resolved; give a future cutoff_at to reopen"})
+			return
+		}
+		name := fmt.Sprintf("Fire Making: Episode %d", episode)
+		var hasCorrections bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM instance_activities a
+			JOIN activity_occurrences o ON o.activity_id = a.id
+			JOIN bonus_point_ledger_entries e ON e.activity_occurrence_id = o.id
+			WHERE a.instance_id = $1 AND a.activity_type = 'fire_making' AND a.name = $2 AND e.entry_kind <> 'award'
+		)`, instDBID, name).Scan(&hasCorrections); err != nil {
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not check game corrections"})
+			return
+		}
+		if hasCorrections {
+			c.JSON(http.StatusConflict, errorResponse{Error: "game has manual score corrections and cannot be reopened"})
+			return
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM instance_activities WHERE instance_id = $1 AND activity_type = 'fire_making' AND name = $2`, instDBID, name); err != nil {
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not clear prior game awards"})
+			return
+		}
+		if _, err := tx.Exec(ctx, `UPDATE fire_games SET cutoff_at = $2, resolved_at = NULL WHERE id = $1`, id, cutoff); err != nil {
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not reopen game"})
+			return
+		}
+		game.CutoffAt, game.Resolved = cutoff, false
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE fire_games SET cutoff_at = $2 WHERE id = $1`, id, cutoff); err != nil {
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not update cutoff"})
+			return
+		}
+		game.CutoffAt, game.Resolved = cutoff, false
+	}
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not save game"})
+		return
+	}
+	c.JSON(http.StatusOK, game)
+}
+
 func (s *Server) resolveFireGameRequest(c *gin.Context) {
 	gameID, ok := parseUUIDPath(c, "gameID")
 	if !ok {
