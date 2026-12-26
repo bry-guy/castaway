@@ -16,4 +16,4 @@ patches:
 images:
   - name: ghcr.io/bry-guy/castaway-web
     newName: ghcr.io/bry-guy/castaway-web
-    digest: sha256:d1fe8b8e8519076f743e16a2f877aebaee9e6b2357e7f3ede89ed91f3d7540a6
+    digest: sha256:368c4b16d8b90d0f9d25d598784f12d9d1c042b842aa0235091b9a5b1b52c06b
