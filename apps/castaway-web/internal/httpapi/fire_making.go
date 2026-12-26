@@ -23,18 +23,20 @@ import (
 // Fire Making: shave magnesium, strike flint, fan the phone to grow the ember, and stack wood into a teepee
 // until the flame burns through the rope (site/assets/fire-making.js). One timed run per player per game, with
 // no pre-game practice. The page saves stage (1=shave, 2=flint, 3=blow, 4=build, 5=won) and fire-outs at start,
-// on every phase transition or fire-out, and when the rope burns through; stage 5 finishes the run. The server
-// keeps the clock from the first save to the finish, so a reload resets the fire to Shavings while the clock
-// keeps running.
+// on every phase transition or fire-out, and when the rope burns through; stage 5 finishes the run. The page also
+// sends its running play time (elapsed_ms) with every save and a heartbeat, and a run is timed by that play time:
+// a reload resumes the same run at the start of its saved stage with its fire-outs and clock, and time away from
+// the page doesn't count. Saves without elapsed_ms (older pages) fall back to the wall clock from the first save.
 // shortcut: the physics runs on the phone, so a determined player could post a fake run; fine for a friends'
 // league, as with Tilt Table, Stack 'Em Up and Hold the Line.
 // League points: every finisher +1, fastest +3, second fastest +2 (ties in tenths share the place, dense).
 
 const (
-	fireStageShave = 1
-	fireStageWon   = 5
-	fireMaxOuts    = 10000 // only bounds a hostile request
-	fireMinRun     = 10 * time.Second
+	fireStageShave   = 1
+	fireStageWon     = 5
+	fireMaxOuts      = 10000 // only bounds a hostile request
+	fireMinRun       = 10 * time.Second
+	fireFirstSaveMax = time.Minute // a run's first save comes at Let's go, so its play time is near 0
 )
 
 // fireBuild hashes the game's script and stylesheet so a deploy never serves a stale asset from cache.
@@ -528,6 +530,7 @@ type firePlay struct {
 	stage, best, outs int
 	started           time.Time
 	finished          *time.Time
+	active            *int64 // play time so far (ms) as the page reported it; nil for runs timed by the wall clock
 	exists            bool
 }
 
@@ -567,13 +570,13 @@ func (s *Server) loadFire(c *gin.Context) (*fireView, int64, error) {
 // loadFirePlay reads the signed-in player's run; lock holds the row for the caller's transaction.
 func (s *Server) loadFirePlay(ctx context.Context, q rowQuerier, dbID int64, discordID string, lock bool) (firePlay, error) {
 	var p firePlay
-	query := `SELECT fp.stage, fp.best_stage, fp.outs, fp.started_at, fp.finished_at FROM fire_plays fp
+	query := `SELECT fp.stage, fp.best_stage, fp.outs, fp.started_at, fp.finished_at, fp.active_ms FROM fire_plays fp
 		JOIN participants p ON p.id = fp.participant_id JOIN instances i ON i.id = p.instance_id
 		WHERE fp.game_id = $1 AND i.public_id = $2 AND p.discord_user_id = $3`
 	if lock {
 		query += ` FOR UPDATE OF fp`
 	}
-	err := q.QueryRow(ctx, query, dbID, s.public.InstanceID, discordID).Scan(&p.stage, &p.best, &p.outs, &p.started, &p.finished)
+	err := q.QueryRow(ctx, query, dbID, s.public.InstanceID, discordID).Scan(&p.stage, &p.best, &p.outs, &p.started, &p.finished, &p.active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, nil
 	}
@@ -625,8 +628,12 @@ func (s *Server) fireMakingPage(c *gin.Context) {
 	if view.Open && play.finished == nil {
 		attrs := fmt.Sprintf(` data-action="/games/fire-making/%s" data-episode="%d"`, view.ID, view.Episode)
 		if play.exists {
+			elapsed := s.now().Sub(play.started).Milliseconds()
+			if play.active != nil {
+				elapsed = *play.active
+			}
 			attrs += fmt.Sprintf(` data-resume="1" data-stage="%d" data-outs="%d" data-elapsed="%d"`,
-				play.stage, play.outs, s.now().Sub(play.started).Milliseconds())
+				play.stage, play.outs, elapsed)
 		}
 		s.serveFireBoard(c, attrs)
 		return
@@ -685,9 +692,9 @@ func (s *Server) serveFireBoard(c *gin.Context, attrs string) {
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(strings.Replace(html, "<body>", `<body data-build="`+fireBuild+`"`+attrs+">", 1)))
 }
 
-// fireMakingProgress saves a run at start, on every stage change or fire-out, and when the rope burns through.
-// The first call starts the clock. Outs only go up; without a new fire-out, stage only advances. Stage 5
-// finishes the run, which then can't change.
+// fireMakingProgress saves a run at start, on every stage change or fire-out, on a heartbeat, and when the rope
+// burns through. Outs only go up; without a new fire-out, stage only advances. Stage 5 finishes the run, which
+// then can't change.
 func (s *Server) fireMakingProgress(c *gin.Context) {
 	data, ok := s.siteData(c)
 	if !ok {
@@ -707,10 +714,12 @@ func (s *Server) fireMakingProgress(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Stage int `json:"stage"`
-		Outs  int `json:"outs"`
+		Stage     int    `json:"stage"`
+		Outs      int    `json:"outs"`
+		ElapsedMS *int64 `json:"elapsed_ms"` // the page's running play time; absent from older pages, which use the wall clock
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.Stage < fireStageShave || req.Stage > fireStageWon || req.Outs < 0 || req.Outs > fireMaxOuts {
+	if err := c.ShouldBindJSON(&req); err != nil || req.Stage < fireStageShave || req.Stage > fireStageWon || req.Outs < 0 || req.Outs > fireMaxOuts ||
+		(req.ElapsedMS != nil && *req.ElapsedMS < 0) {
 		c.JSON(http.StatusBadRequest, errorResponse{Error: "bad progress"})
 		return
 	}
@@ -735,19 +744,42 @@ func (s *Server) fireMakingProgress(c *gin.Context) {
 		return
 	}
 	now := s.now()
+	// Play time only goes up, and never past the wall clock since the run's first save.
+	active := old.active
+	if req.ElapsedMS != nil {
+		a := min(*req.ElapsedMS, fireFirstSaveMax.Milliseconds())
+		if old.exists {
+			a = min(*req.ElapsedMS, now.Sub(old.started).Milliseconds())
+			if old.active != nil {
+				a = max(a, *old.active)
+			}
+		}
+		active = &a
+	}
+	run := now.Sub(old.started)
+	if active != nil {
+		run = time.Duration(*active) * time.Millisecond
+	}
 	var finished any
+	started := now
+	if old.exists {
+		started = old.started
+	}
 	if req.Stage == fireStageWon {
-		if !old.exists || now.Sub(old.started) < fireMinRun {
+		if !old.exists || run < fireMinRun {
 			c.JSON(http.StatusConflict, errorResponse{Error: "that run is too fast to count"})
 			return
 		}
 		finished = now
+		// Results time every run as finished_at - started_at, so a run timed by play time starts that long before.
+		started = now.Add(-run)
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO fire_plays (game_id, participant_id, started_at, stage, best_stage, outs, finished_at)
-		SELECT $1, p.id, $4, $5, $5, $6, $7 FROM participants p JOIN instances i ON i.id = p.instance_id WHERE i.public_id = $2 AND p.discord_user_id = $3
-		ON CONFLICT (game_id, participant_id) DO UPDATE SET stage = EXCLUDED.stage,
-			best_stage = GREATEST(fire_plays.best_stage, EXCLUDED.stage), outs = EXCLUDED.outs, finished_at = EXCLUDED.finished_at`,
-		dbID, s.public.InstanceID, data.User.DiscordUserID, now, req.Stage, req.Outs, finished)
+	tag, err := tx.Exec(ctx, `INSERT INTO fire_plays (game_id, participant_id, started_at, stage, best_stage, outs, finished_at, active_ms)
+		SELECT $1, p.id, $4, $5, $5, $6, $7, $8 FROM participants p JOIN instances i ON i.id = p.instance_id WHERE i.public_id = $2 AND p.discord_user_id = $3
+		ON CONFLICT (game_id, participant_id) DO UPDATE SET stage = EXCLUDED.stage, started_at = EXCLUDED.started_at,
+			best_stage = GREATEST(fire_plays.best_stage, EXCLUDED.stage), outs = EXCLUDED.outs, finished_at = EXCLUDED.finished_at,
+			active_ms = EXCLUDED.active_ms`,
+		dbID, s.public.InstanceID, data.User.DiscordUserID, started, req.Stage, req.Outs, finished, active)
 	if err != nil {
 		c.Status(http.StatusInternalServerError)
 		return
@@ -762,11 +794,7 @@ func (s *Server) fireMakingProgress(c *gin.Context) {
 	}
 	resp := gin.H{"stage": req.Stage, "outs": req.Outs}
 	if req.Stage == fireStageWon {
-		started := now
-		if old.exists {
-			started = old.started
-		}
-		resp["time_ms"], resp["time"] = now.Sub(started).Milliseconds(), tiltClock(now.Sub(started))
+		resp["time_ms"], resp["time"] = run.Milliseconds(), tiltClock(run)
 	}
 	c.JSON(http.StatusOK, resp)
 }

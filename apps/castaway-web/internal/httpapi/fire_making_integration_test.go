@@ -555,3 +555,101 @@ func TestFireMakingSetPlayTime(t *testing.T) {
 	}
 	serve("PUT", timePath("stale"), `{"time_ms":96000}`, "admin", 409)
 }
+
+// A run timed by play time: the page reports elapsed_ms with each save, a reload resumes at the saved stage with
+// the saved play time (not the wall clock), time away doesn't count, and the finished time is the play time.
+// Play time only goes up and can't pass the wall clock since the first save.
+func TestFireMakingPlayTimeResume(t *testing.T) {
+	ctx, pool := integrationPool(t)
+	defer pool.Close()
+	resetDatabase(t, ctx, pool)
+	q := db.New(pool)
+	instance := createInstanceForTest(t, ctx, q, "Fire resume season", 51)
+	instanceID := uuid.UUID(instance.ID.Bytes).String()
+	opens := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
+	cutoff := time.Date(2026, 12, 24, 0, 59, 0, 0, time.UTC)
+	now := opens.Add(time.Hour)
+	for _, user := range []string{"admin", "napper", "rusher"} {
+		player := createParticipantForTest(t, ctx, q, instance.ID, user)
+		if _, err := q.SetParticipantDiscordUserID(ctx, db.SetParticipantDiscordUserIDParams{ID: player.ID, DiscordUserID: pgtype.Text{String: user, Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.Sum256([]byte(user + "-fire-resume"))
+		if _, err := pool.Exec(ctx, `INSERT INTO web_sessions (token_hash, discord_user_id, discord_username, kind, expires_at) VALUES ($1,$2,$2,'browser',$3)`, hash[:], user, now.AddDate(0, 1, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := q.CreateInstanceAdmin(ctx, db.CreateInstanceAdminParams{InstanceID: instance.ID, DiscordUserID: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	const base = "https://castaway.example"
+	router := httpapi.New(pool, httpapi.WithClock(func() time.Time { return now }), httpapi.WithPublic(httpapi.PublicConfig{BaseURL: base, InstanceID: instanceID})).PublicRouter()
+	serve := func(method, path, body, user string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", base)
+		req.AddCookie(&http.Cookie{Name: "castaway_session", Value: user + "-fire-resume"})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s as %s: HTTP %d, want %d: %s", method, path, user, rec.Code, status, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	var game struct {
+		ID string `json:"id"`
+	}
+	window := fmt.Sprintf(`{"episode_number":13,"opens_at":%q,"cutoff_at":%q}`, opens.Format(time.RFC3339), cutoff.Format(time.RFC3339))
+	if err := json.Unmarshal([]byte(serve("POST", "/api/instances/"+instanceID+"/fire-games", window, "admin", 200)), &game); err != nil {
+		t.Fatal(err)
+	}
+	gameURL := "/games/fire-making/" + game.ID
+	progress := func(user, body string, status int) string {
+		t.Helper()
+		return serve("POST", gameURL+"/progress", body, user, status)
+	}
+
+	// napper plays 40 s to Blow with a fire-out, leaves for a day, and comes back.
+	progress("napper", `{"stage":1,"outs":0,"elapsed_ms":0}`, 200)
+	now = now.Add(40 * time.Second)
+	progress("napper", `{"stage":3,"outs":1,"elapsed_ms":40000}`, 200)
+	now = now.Add(24 * time.Hour)
+	if page := serve("GET", gameURL, "", "napper", 200); !strings.Contains(page, `data-resume="1" data-stage="3" data-outs="1" data-elapsed="40000"`) {
+		t.Fatalf("resume attrs should carry the saved stage, outs and play time:\n%s", page)
+	}
+	// A stale lower clock can't take play time back; the resumed page reports from 40 s on.
+	progress("napper", `{"stage":3,"outs":1,"elapsed_ms":30000}`, 200)
+	now = now.Add(50 * time.Second)
+	var done struct {
+		TimeMS int64 `json:"time_ms"`
+	}
+	if err := json.Unmarshal([]byte(progress("napper", `{"stage":5,"outs":1,"elapsed_ms":90000}`, 200)), &done); err != nil || done.TimeMS != 90000 {
+		t.Fatalf("finish time_ms = %d (err %v), want 90000 play time, not the day away", done.TimeMS, err)
+	}
+	if page := serve("GET", gameURL, "", "napper", 200); !strings.Contains(page, "1:30.0") {
+		t.Fatalf("finished page should show the play time 1:30.0:\n%s", page)
+	}
+
+	// rusher claims more play time than the wall clock allows: it's capped, and a too-fast finish is refused.
+	progress("rusher", `{"stage":1,"outs":0,"elapsed_ms":0}`, 200)
+	now = now.Add(5 * time.Second)
+	progress("rusher", `{"stage":5,"outs":0,"elapsed_ms":600000}`, 409)
+	now = now.Add(20 * time.Second)
+	if err := json.Unmarshal([]byte(progress("rusher", `{"stage":5,"outs":0,"elapsed_ms":600000}`, 200)), &done); err != nil || done.TimeMS != 25000 {
+		t.Fatalf("rusher time_ms = %d (err %v), want 25000 (capped at the wall clock)", done.TimeMS, err)
+	}
+
+	var plays struct {
+		Plays []struct {
+			Name   string `json:"name"`
+			TimeMS int64  `json:"time_ms"`
+		} `json:"plays"`
+	}
+	if err := json.Unmarshal([]byte(serve("GET", "/api/instances/"+instanceID+"/fire-games/13/plays", "", "admin", 200)), &plays); err != nil {
+		t.Fatal(err)
+	}
+	if len(plays.Plays) < 2 || plays.Plays[0].Name != "rusher" || plays.Plays[0].TimeMS != 25000 || plays.Plays[1].Name != "napper" || plays.Plays[1].TimeMS != 90000 {
+		t.Fatalf("plays = %+v, want rusher 25000 then napper 90000", plays.Plays)
+	}
+}
