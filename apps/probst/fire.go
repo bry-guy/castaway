@@ -21,6 +21,7 @@ type fireGameRecord struct {
 }
 
 type firePlay struct {
+	ParticipantID string `json:"participant_id"`
 	Name          string `json:"name"`
 	DiscordUserID string `json:"discord_user_id"`
 	Started       bool   `json:"started"`
@@ -70,6 +71,52 @@ func newFireCommand(call apiCall, instance *string, yes *bool) *cobra.Command {
 		},
 	}
 	plays.Flags().IntVar(&playsEpisode, "episode", 0, "Episode number")
+
+	var timeEpisode int
+	var runTime string
+	setTime := &cobra.Command{
+		Use:   "set-time PLAYER --episode N --time M:SS.T",
+		Short: "Correct a finished Fire Making run's time (before the game resolves); dry run unless --yes",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, a []string) error {
+			p, err := fireGamePath(*instance, timeEpisode)
+			if err != nil {
+				return err
+			}
+			ms, err := parseFireTime(runTime)
+			if err != nil {
+				return err
+			}
+			var res firePlays
+			if err := call(c.Context(), "GET", p+"/plays", nil, &res); err != nil {
+				return err
+			}
+			var player *firePlay
+			for i := range res.Plays {
+				if strings.EqualFold(res.Plays[i].Name, a[0]) {
+					player = &res.Plays[i]
+				}
+			}
+			if player == nil {
+				return fmt.Errorf("no player named %q in episode %d's Fire Making", a[0], timeEpisode)
+			}
+			if !player.Finished {
+				return fmt.Errorf("%s hasn't finished episode %d's Fire Making", player.Name, timeEpisode)
+			}
+			if !*yes {
+				_, err := fmt.Fprintf(c.OutOrStdout(), "Dry run — would change %s's episode %d Fire Making time from %s to %s.\nRe-run with --yes to apply.\n",
+					player.Name, timeEpisode, fireClock(player.TimeMS), fireClock(ms))
+				return err
+			}
+			if err := call(c.Context(), "PUT", p+"/plays/"+url.PathEscape(player.ParticipantID)+"/time", map[string]any{"time_ms": ms}, nil); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(c.OutOrStdout(), "%s's episode %d Fire Making time is now %s (was %s).\n", player.Name, timeEpisode, fireClock(ms), fireClock(player.TimeMS))
+			return err
+		},
+	}
+	setTime.Flags().IntVar(&timeEpisode, "episode", 0, "Episode number")
+	setTime.Flags().StringVar(&runTime, "time", "", "Run time as M:SS.T (e.g. 3:56.7) or seconds")
 
 	var cutoffEpisode int
 	var cutoffAt string
@@ -145,7 +192,7 @@ func newFireCommand(call apiCall, instance *string, yes *bool) *cobra.Command {
 	}
 	closeCmd.Flags().IntVar(&closeEpisode, "episode", 0, "Episode number")
 
-	fire.AddCommand(plays, cutoff, closeCmd)
+	fire.AddCommand(plays, setTime, cutoff, closeCmd)
 	return fire
 }
 
@@ -171,8 +218,7 @@ func printFirePlays(out io.Writer, episode int, res firePlays) error {
 			status, stage, outs = "started", fmt.Sprintf("%s (%d/4)", fireStageNames[max(p.BestStage, 1)], min(p.BestStage, 4)), strconv.Itoa(p.Outs)
 		}
 		if p.Finished {
-			d := time.Duration(p.TimeMS) * time.Millisecond
-			status, stage = fmt.Sprintf("finished %d:%04.1f", int(d.Minutes()), (d-d.Truncate(time.Minute)).Seconds()), fireStageNames[5]
+			status, stage = "finished "+fireClock(p.TimeMS), fireStageNames[5]
 		} else {
 			unfinished = append(unfinished, p.Name)
 		}
@@ -187,6 +233,29 @@ func printFirePlays(out io.Writer, episode int, res firePlays) error {
 	}
 	_, err := fmt.Fprintf(out, "Unfinished (%d): %s\n", len(unfinished), summary)
 	return err
+}
+
+// fireClock formats a run time as M:SS.T, rounding to the tenth first so 3:59.96 shows as 4:00.0.
+func fireClock(ms int64) string {
+	tenths := (ms + 50) / 100
+	return fmt.Sprintf("%d:%02d.%d", tenths/600, tenths/10%60, tenths%10)
+}
+
+// parseFireTime reads M:SS.T or plain seconds into milliseconds.
+func parseFireTime(s string) (int64, error) {
+	if s == "" {
+		return 0, fmt.Errorf("--time is required")
+	}
+	mins, secs := "0", s
+	if i := strings.LastIndex(s, ":"); i >= 0 {
+		mins, secs = s[:i], s[i+1:]
+	}
+	m, err1 := strconv.Atoi(mins)
+	sec, err2 := strconv.ParseFloat(secs, 64)
+	if err1 != nil || err2 != nil || m < 0 || sec < 0 || (strings.Contains(s, ":") && sec >= 60) {
+		return 0, fmt.Errorf("--time %q must be M:SS.T or seconds", s)
+	}
+	return int64(m)*60000 + int64(sec*1000+0.5), nil
 }
 
 func formatEastern(t time.Time) string {

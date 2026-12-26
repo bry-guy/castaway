@@ -124,3 +124,62 @@ func TestFirePlaysListsUnfinished(t *testing.T) {
 		}
 	}
 }
+
+func TestFireSetTime(t *testing.T) {
+	var calls []string
+	var sent map[string]any
+	call := func(_ context.Context, method, path string, body, out any) error {
+		calls = append(calls, method+" "+path)
+		if b, ok := body.(map[string]any); ok {
+			sent = b
+		}
+		if method == "GET" {
+			raw := `{"game_id":"game-13","open":true,"plays":[
+				{"participant_id":"p-adam","name":"Adam","started":true,"finished":true,"best_stage":5,"outs":4,"time_ms":275060500},
+				{"participant_id":"p-grant","name":"Grant","started":true,"finished":false,"best_stage":4,"outs":2}]}`
+			return json.Unmarshal([]byte(raw), out)
+		}
+		return nil
+	}
+	instance, yes := "inst-51", false
+	cmd := newFireCommand(call, &instance, &yes)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"set-time", "adam", "--episode", "13", "--time", "3:56.7"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || !strings.Contains(out.String(), "from 4584:20.5 to 3:56.7") {
+		t.Fatalf("dry run: calls %v, output %s", calls, out.String())
+	}
+	yes, calls = true, nil
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(calls, "|") != "GET /instances/inst-51/fire-games/13/plays|PUT /instances/inst-51/fire-games/13/plays/p-adam/time" {
+		t.Fatalf("calls = %v", calls)
+	}
+	if sent["time_ms"] != int64(236700) {
+		t.Fatalf("time_ms = %v (%T), want 236700", sent["time_ms"], sent["time_ms"])
+	}
+	cmd.SetArgs([]string{"set-time", "Grant", "--episode", "13", "--time", "200"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "hasn't finished") {
+		t.Fatalf("unfinished run: err = %v", err)
+	}
+}
+
+func TestFireClockRoundsBeforeSplitting(t *testing.T) {
+	for ms, want := range map[int64]string{239960: "4:00.0", 98700: "1:38.7", 693800: "11:33.8", 59999: "1:00.0"} {
+		if got := fireClock(ms); got != want {
+			t.Errorf("fireClock(%d) = %s, want %s", ms, got, want)
+		}
+	}
+	for in, want := range map[string]int64{"3:56.7": 236700, "113.7": 113700, "1:00": 60000} {
+		if got, err := parseFireTime(in); err != nil || got != want {
+			t.Errorf("parseFireTime(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	if _, err := parseFireTime("3:75"); err == nil {
+		t.Error("parseFireTime(3:75) should fail")
+	}
+}

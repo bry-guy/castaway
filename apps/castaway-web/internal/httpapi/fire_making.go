@@ -317,6 +317,64 @@ func (s *Server) listFirePlays(c *gin.Context) {
 		"open": !now.Before(game.OpensAt) && now.Before(game.CutoffAt), "resolved": game.Resolved, "plays": plays})
 }
 
+// setFirePlayTime is an admin correction of a finished run's time: it moves started_at so the run took time_ms,
+// for example when a run's clock kept going while the game was closed. It's refused once the game resolves,
+// because the awards were scored from the old time.
+func (s *Server) setFirePlayTime(c *gin.Context) {
+	instanceID, ok := parseUUIDPath(c, "instanceID")
+	if !ok || !s.requireInstanceAdminRequest(c, instanceID) {
+		return
+	}
+	episode, ok := parseTrackEpisode(c)
+	if !ok {
+		return
+	}
+	participantID, ok := parseUUIDPath(c, "participant")
+	if !ok {
+		return
+	}
+	var req struct {
+		TimeMS int64 `json:"time_ms" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.TimeMS < fireMinRun.Milliseconds() {
+		c.JSON(http.StatusBadRequest, errorResponse{Error: fmt.Sprintf("time_ms of at least %d is required", fireMinRun.Milliseconds())})
+		return
+	}
+	var (
+		resolved bool
+		finished *time.Time
+	)
+	err := s.pool.QueryRow(c.Request.Context(), `SELECT g.resolved_at IS NOT NULL, fp.finished_at
+		FROM fire_plays fp JOIN fire_games g ON g.id = fp.game_id JOIN instances i ON i.id = g.instance_id
+		JOIN participants p ON p.id = fp.participant_id
+		WHERE i.public_id = $1 AND g.episode_number = $2 AND p.public_id = $3`, instanceID, episode, participantID).Scan(&resolved, &finished)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, errorResponse{Error: "run not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not load run"})
+		return
+	}
+	if resolved {
+		c.JSON(http.StatusConflict, errorResponse{Error: "game is already resolved"})
+		return
+	}
+	if finished == nil {
+		c.JSON(http.StatusConflict, errorResponse{Error: "run hasn't finished"})
+		return
+	}
+	_, err = s.pool.Exec(c.Request.Context(), `UPDATE fire_plays fp SET started_at = fp.finished_at - make_interval(secs => $4::double precision / 1000)
+		FROM fire_games g, instances i, participants p
+		WHERE g.id = fp.game_id AND i.id = g.instance_id AND p.id = fp.participant_id AND g.resolved_at IS NULL
+			AND i.public_id = $1 AND g.episode_number = $2 AND p.public_id = $3`, instanceID, episode, participantID, req.TimeMS)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "could not save run"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"participant_id": participantID, "time_ms": req.TimeMS})
+}
+
 func (s *Server) resolveFireGameRequest(c *gin.Context) {
 	gameID, ok := parseUUIDPath(c, "gameID")
 	if !ok {

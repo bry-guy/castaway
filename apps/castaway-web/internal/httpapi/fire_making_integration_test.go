@@ -462,3 +462,96 @@ func TestFireMakingAdminPlays(t *testing.T) {
 		t.Fatalf("idle = %+v, want not started with discord id", idle)
 	}
 }
+
+// PUT /instances/:id/fire-games/:episode/plays/:participant/time corrects a finished run's time (admin only)
+// before the game resolves, and the corrected time is what places and scores the run.
+func TestFireMakingSetPlayTime(t *testing.T) {
+	ctx, pool := integrationPool(t)
+	defer pool.Close()
+	resetDatabase(t, ctx, pool)
+	q := db.New(pool)
+	instance := createInstanceForTest(t, ctx, q, "Fire time season", 51)
+	instanceID := uuid.UUID(instance.ID.Bytes).String()
+	opens := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
+	cutoff := time.Date(2026, 12, 24, 0, 59, 0, 0, time.UTC)
+	now := opens.Add(time.Hour)
+	ids := map[string]string{}
+	for _, user := range []string{"admin", "quick", "stale", "idle"} {
+		player := createParticipantForTest(t, ctx, q, instance.ID, user)
+		ids[user] = uuid.UUID(player.ID.Bytes).String()
+		if _, err := q.SetParticipantDiscordUserID(ctx, db.SetParticipantDiscordUserIDParams{ID: player.ID, DiscordUserID: pgtype.Text{String: user, Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.Sum256([]byte(user + "-fire-time"))
+		if _, err := pool.Exec(ctx, `INSERT INTO web_sessions (token_hash, discord_user_id, discord_username, kind, expires_at) VALUES ($1,$2,$2,'browser',$3)`, hash[:], user, now.AddDate(0, 1, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := q.CreateInstanceAdmin(ctx, db.CreateInstanceAdminParams{InstanceID: instance.ID, DiscordUserID: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	const base = "https://castaway.example"
+	router := httpapi.New(pool, httpapi.WithClock(func() time.Time { return now }), httpapi.WithPublic(httpapi.PublicConfig{BaseURL: base, InstanceID: instanceID})).PublicRouter()
+	serve := func(method, path, body, user string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", base)
+		req.AddCookie(&http.Cookie{Name: "castaway_session", Value: user + "-fire-time"})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s as %s: HTTP %d, want %d: %s", method, path, user, rec.Code, status, rec.Body)
+		}
+		return rec.Body.String()
+	}
+
+	var game struct {
+		ID string `json:"id"`
+	}
+	window := fmt.Sprintf(`{"episode_number":13,"opens_at":%q,"cutoff_at":%q}`, opens.Format(time.RFC3339), cutoff.Format(time.RFC3339))
+	if err := json.Unmarshal([]byte(serve("POST", "/api/instances/"+instanceID+"/fire-games", window, "admin", 200)), &game); err != nil {
+		t.Fatal(err)
+	}
+	gameURL := "/games/fire-making/" + game.ID
+	// stale starts, then finishes three days later; quick finishes in 120 s.
+	serve("POST", gameURL+"/progress", `{"stage":1,"outs":0}`, "stale", 200)
+	now = now.Add(72 * time.Hour)
+	serve("POST", gameURL+"/progress", `{"stage":1,"outs":0}`, "quick", 200)
+	now = now.Add(120 * time.Second)
+	serve("POST", gameURL+"/progress", `{"stage":5,"outs":0}`, "quick", 200)
+	serve("POST", gameURL+"/progress", `{"stage":5,"outs":2}`, "stale", 200)
+
+	timePath := func(user string) string {
+		return "/api/instances/" + instanceID + "/fire-games/13/plays/" + ids[user] + "/time"
+	}
+	serve("PUT", timePath("stale"), `{"time_ms":95000}`, "stale", 403)
+	serve("PUT", timePath("stale"), `{"time_ms":5000}`, "admin", 400)
+	serve("PUT", timePath("idle"), `{"time_ms":95000}`, "admin", 404)
+	serve("PUT", timePath("stale"), `{"time_ms":95000}`, "admin", 200)
+
+	var res struct {
+		Plays []struct {
+			Name   string `json:"name"`
+			TimeMS int64  `json:"time_ms"`
+		} `json:"plays"`
+	}
+	if err := json.Unmarshal([]byte(serve("GET", "/api/instances/"+instanceID+"/fire-games/13/plays", "", "admin", 200)), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Plays) < 2 || res.Plays[0].Name != "stale" || res.Plays[0].TimeMS != 95000 || res.Plays[1].Name != "quick" {
+		t.Fatalf("plays after correction = %+v, want stale 95000 ms first, then quick", res.Plays)
+	}
+
+	now = cutoff.Add(time.Minute)
+	var resolved struct {
+		Awards map[string]int `json:"awards"`
+	}
+	if err := json.Unmarshal([]byte(serve("POST", "/api/fire-games/"+game.ID+"/resolve", "", "admin", 200)), &resolved); err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Awards[ids["stale"]] != 4 || resolved.Awards[ids["quick"]] != 3 {
+		t.Fatalf("awards = %v, want stale 4 (fastest) and quick 3", resolved.Awards)
+	}
+	serve("PUT", timePath("stale"), `{"time_ms":96000}`, "admin", 409)
+}
