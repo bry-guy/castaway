@@ -165,6 +165,16 @@ model FirePlay {
 @get
 op listFirePlays(@path instanceID: string, @path episode: int32): { game_id: string; episode_number: int32; opens_at: utcDateTime; cutoff_at: utcDateTime; open: boolean; resolved: boolean; plays: FirePlay[]; } | ErrorResponse;
 
+/** Admin correction of a finished Fire Making run's time (moves its start so the run took time_ms); 409 if the run hasn't finished or the game has resolved. */
+@route("/instances/{instanceID}/fire-games/{episode}/plays/{participant}/time")
+@put
+op setFirePlayTime(
+  @path instanceID: string,
+  @path episode: int32,
+  @path participant: string,
+  @body body: { time_ms: int64; },
+): { participant_id: string; time_ms: int64; } | ErrorResponse;
+
 @route("/fire-games/{gameID}/resolve")
 @post
 op resolveFireGame(@path gameID: string): { awards: Record<int32>; } | ErrorResponse;

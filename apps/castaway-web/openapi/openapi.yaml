@@ -2648,6 +2648,57 @@ paths:
                       - resolved
                       - plays
                   - $ref: '#/components/schemas/ErrorResponse'
+  /instances/{instanceID}/fire-games/{episode}/plays/{participant}/time:
+    put:
+      operationId: setFirePlayTime
+      description: Admin correction of a finished Fire Making run's time (moves its start so the run took time_ms); 409 if the run hasn't finished or the game has resolved.
+      parameters:
+        - name: instanceID
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: episode
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+        - name: participant
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      participant_id:
+                        type: string
+                      time_ms:
+                        type: integer
+                        format: int64
+                    required:
+                      - participant_id
+                      - time_ms
+                  - $ref: '#/components/schemas/ErrorResponse'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                time_ms:
+                  type: integer
+                  format: int64
+              required:
+                - time_ms
   /instances/{instanceID}/free-the-block-games:
     post:
       operationId: createFreeTheBlockGame

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `probst fire set-time PLAYER --episode N --time M:SS.T` corrects a finished Fire Making run's time before the game resolves (dry run unless `--yes`). `fire plays` now rounds times to the tenth before splitting minutes, so 3:59.96 shows as 4:00.0 instead of 3:60.0.
 - `probst fire plays --episode N` lists every player's Fire Making progress (finished time, started stage/fire-outs, or not started, with Discord IDs) and the unfinished players, while the game is open. Reads `GET /instances/:id/fire-games/:episode/plays`.
 - `probst fire cutoff --episode N --at "YYYY-MM-DD HH:MM"` moves a Fire Making game's cutoff via `PUT /instances/:id/fire-games/:episode/cutoff` (a future cutoff reopens a resolved game; dry run unless `--yes`); `probst fire close --episode N` closes an open Fire Making game immediately and resolves it.
 - Fire Making: `season apply` creates `fire_making` games (`POST /instances/:id/fire-games`) for weeks set to `type: fire_making`; the scores post renders `games/fire_making.md` from each player's `finished`, `time_ms`, `stage`, `outs` and `place_points`; `next-game.md` shows 🔥; `correct --game fire_making` works.
