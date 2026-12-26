@@ -15,13 +15,16 @@ free play opens once a game closes, and is always available to admins).
   `GET /instances/:id/game-results/:episode`, `/scheduled-games`, `/games` hub, player profiles, automatic cutoff
   resolution, and `probst` (`seasons/51.yaml` week 13, `games/fire_making.md`, `next-game.md`).
 - `GET /games/fire-making` and `GET /games/fire-making/:gameID`: serves the standalone portrait board while the game is
-  open and the player hasn't finished (with `Cache-Control: no-store`, `?v=<fireBuild>`, and server-clock resume
-  attributes on reload), otherwise renders `site/fire_making.html` with the player's run and (after close) results.
+  open and the player hasn't finished (with `Cache-Control: no-store`, `?v=<fireBuild>`, and resume attributes —
+  saved stage, fire-outs and play time — on reload), otherwise renders `site/fire_making.html` with the player's run
+  and (after close) results.
   Free play (`?practice=1`) is open to admins anytime and to all players once a game closes.
 - Phones-only gate (`pointer: coarse` + `DeviceMotionEvent` + motion permission/sensor check); desktop `Hold to blow`
   and `Space` fallback are disabled on scored runs (available only with `?debug`). No `Restart` button during scored
-  runs; the server keeps the clock from start until the rope burns through (reloads reset to Shavings while the clock
-  keeps running).
+  runs. A scored run is timed by play time: the page sends its running clock (`elapsed_ms`) with every save and a 5 s
+  heartbeat, the clock pauses while the page is hidden, and a reload resumes the same run at the start of its saved
+  stage with its fire-outs and clock (`fire_plays.active_ms`, migration `052`). Finished runs keep
+  `finished_at - started_at` as their time; a play-timed finish sets `started_at = finished_at - active_ms`.
 - Admin "Test Fire Making" panel on `/games` linking to `/games/fire-making?practice=1`.
 - Assets under `internal/httpapi/site/assets/fire-making.{html,js,css}`, reusing Tilt Table's card/HUD/stamp styles,
   Stack 'Em Up's portrait lock ("Turn your phone upright" in landscape), and iOS `DeviceMotionEvent.requestPermission()`

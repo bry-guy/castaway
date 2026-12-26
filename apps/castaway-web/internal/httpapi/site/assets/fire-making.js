@@ -219,7 +219,6 @@ function fanTracker() {
 const DEG = Math.PI / 180;
 const Q = new URLSearchParams(location.search), DEBUG = Q.has("debug");
 const DATA = document.body.dataset, ACTION = DATA.action || "", RESUME = DATA.resume === "1";
-const PAGE_LOAD = performance.now();
 const $ = (id) => document.getElementById(id);
 const canvas = $("c"), ctx = canvas.getContext("2d");
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -483,7 +482,9 @@ function placeOnTeepee(st) {
 
 // ---- game state ----
 // phase (the page): intro, play, done. f.phase (the fire): shave, spark, blow, build, won.
-let f = newFire(1), phase = "intro", tip = "", msg = null, burst = 0, runStart = 0, runEnd = 0;
+let f = newFire(1), phase = "intro", tip = "", msg = null, burst = 0, runStart = 0, runEnd = 0, hiddenAt = 0;
+// Scored play time: the clock pauses while the page is hidden, and a resumed run starts from its saved play time.
+const playMs = () => (hiddenAt || performance.now()) - runStart;
 const BEST_KEY = "fire-making-best";
 const best = () => +localStorage.getItem(BEST_KEY) || 0;
 const show = (id, on) => $(id).classList.toggle("hidden", !on);
@@ -494,7 +495,7 @@ const STEPS = { shave: 1, spark: 2, blow: 3, build: 4, won: 4 };
 const NAMES = { shave: "Shavings", spark: "Flint", blow: "Blow", build: "Build", won: "Fire!" };
 function hud() {
   const ms = ACTION
-    ? (phase === "play" ? performance.now() - runStart : phase === "done" ? runEnd - runStart : RESUME ? +DATA.elapsed || 0 : 0)
+    ? (phase === "play" ? playMs() : phase === "done" ? runEnd - runStart : RESUME ? +DATA.elapsed || 0 : 0)
     : f.t * 1000;
   $("time").textContent = fmt(ms);
   $("step").textContent = `${STEPS[f.phase]}/4 ${NAMES[f.phase]}`;
@@ -528,8 +529,11 @@ function save(body) {
 }
 function report(finished = false) {
   if (!ACTION) return Promise.resolve(null);
-  return save({ stage: finished ? 5 : STEPS[f.phase], outs: f.outs });
+  const elapsed = Math.max(0, Math.round(finished ? runEnd - runStart : playMs()));
+  return save({ stage: finished ? 5 : STEPS[f.phase], outs: f.outs, elapsed_ms: elapsed });
 }
+const HEARTBEAT_MS = 5000; // saves play time between stage changes, so a reload loses at most this much
+setInterval(() => { if (ACTION && phase === "play" && !hiddenAt) report(); }, HEARTBEAT_MS);
 let runSeed = 0;
 function restart() {
   runSeed = ((Math.random() * 2 ** 32) >>> 0) || 1;
@@ -540,13 +544,27 @@ function startScored() {
   runSeed = ((Math.random() * 2 ** 32) >>> 0) || 1;
   f = newFire(runSeed); items = []; particles = []; held = null; stroke = null; msg = null; burst = 0; lastSpeed = null;
   if (RESUME) {
-    f.outs = (+DATA.outs || 0) + (+DATA.stage > 1 ? 1 : 0);
-    runStart = PAGE_LOAD - (+DATA.elapsed || 0);
+    // Pick up the same run at the start of its saved stage, with its fire-outs and play time.
+    f.outs = +DATA.outs || 0;
+    runStart = performance.now() - (+DATA.elapsed || 0);
   } else {
     runStart = performance.now();
   }
-  show("done", false); phase = "play"; enter("shave");
-  if (RESUME) pop("Clock's running!");
+  hiddenAt = 0;
+  show("done", false); phase = "play";
+  const at = RESUME ? resumeAt(+DATA.stage || 1) : "shave";
+  enter(at);
+  if (RESUME) pop(`Back to ${NAMES[at]}!`);
+}
+// resumeAt sets the fire to how a stage begins: a full pile to strike on, a fresh ember to blow, or a small
+// flame to build on.
+function resumeAt(stage) {
+  const p = ["shave", "shave", "spark", "blow", "build"][Math.min(4, Math.max(1, stage))];
+  if (p !== "shave") f.shavings = 1;
+  if (p === "blow") f.glow = EMBER0;
+  if (p === "build") { f.glow = 1; f.heat = HEAT0; f.tinder = Math.max(f.tinder, TINDER_RELIGHT); }
+  f.phase = p;
+  return p;
 }
 // Strictly phased: each step retires previous items and pops only what you need now.
 function enter(p, why) {
@@ -1265,7 +1283,15 @@ function frame(now) {
 const phone = matchMedia("(pointer: coarse)").matches && "DeviceMotionEvent" in window;
 function noGo(text) { $("how").textContent = text; document.querySelector(".flat").style.display = "none"; $("hint").textContent = ""; $("go").classList.add("hidden"); }
 async function wake() { try { await navigator.wakeLock?.request("screen"); } catch {} }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && phase !== "intro") { wake(); sfx.unlock(); } });
+document.addEventListener("visibilitychange", () => {
+  const now = performance.now();
+  if (document.visibilityState === "hidden") {
+    if (phase === "play" && !hiddenAt) { if (ACTION) report(); hiddenAt = now; }
+    return;
+  }
+  if (hiddenAt) { runStart += now - hiddenAt; hiddenAt = 0; }
+  if (phase !== "intro") { wake(); sfx.unlock(); }
+});
 addEventListener("touchend", () => sfx.unlock(), { passive: true });
 if (!phone && !DEBUG) noGo("Fire Making needs a phone: you fan your phone to blow the ember into a flame. Open this page on your phone to play.");
 $("go").onclick = async () => {
@@ -1294,8 +1320,8 @@ if (ACTION) {
   $("again").onclick = () => location.reload();
   if (!phone && !DEBUG) { /* noGo already replaced the intro card */ }
   else $("hint").textContent = RESUME
-    ? "Your run is under way: the clock kept running, and the fire reset to Shavings when you left."
-    : "Scored, one run, no practice: the clock starts at Let's go and runs until the rope burns through, even if you leave.";
+    ? `Your run is saved: you'll pick up at the start of ${NAMES[["shave", "shave", "spark", "blow", "build"][Math.min(4, Math.max(1, +DATA.stage || 1))]]} with your fire-outs, and the clock only counts time you're playing.`
+    : "Scored, one run, no practice: the clock runs while you play, from Let's go until the rope burns through. If you leave, you'll pick up where you left off.";
 } else {
   $("eyebrow").textContent = "Free play · For fun";
   if ($("modePill")) $("modePill").textContent = "Free play · For fun";
