@@ -2,6 +2,7 @@ experimental_monorepo_root = true
 
 [env]
 MISE_EXPERIMENTAL = 1
+_.source = "scripts/connect-env.sh"
 
 [tools]
 go = "1.24"
@@ -56,17 +57,6 @@ run = "mise run //apps/castaway-web:seed"
 [tasks.openapi]
 description = "Generate OpenAPI from TypeSpec"
 run = "mise run //apps/castaway-web:openapi"
-
-[tasks.pi]
-description = "Launch pi with an ephemeral 1Password service account token"
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-
-export OP_SERVICE_ACCOUNT_TOKEN="$(op read 'op://bry-guy/OP_SERVICE_ACCOUNT_TOKEN/credential')"
-
-exec pi "$@"
-'''
 
 # ==============================================================================
 # Unified Castaway DX: inspect | check | plan | apply

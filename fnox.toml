@@ -4,12 +4,17 @@
 # Each app should select only the profile it needs via mise/env (for example,
 # `apps/castaway-discord-bot` uses the `castaway-discord-bot` profile).
 #
-# fnox resolves the secret values through the 1Password CLI (`op`). For local
-# development, either sign in with `op signin` or provide
-# `OP_SERVICE_ACCOUNT_TOKEN` / `FNOX_OP_SERVICE_ACCOUNT_TOKEN` in your shell.
+# fnox resolves the secret values through the 1Password CLI (`op`): the desktop
+# app in Bryan's shells, 1Password Connect in agent shells
+# (`scripts/connect-env.sh`).
+
+# Without this, fnox only warns and runs the command with the secret missing,
+# for example when Connect is down.
+if_missing = "error"
 
 [providers.op]
 type = "1password"
+account = "my.1password.com"
 vault = "castaway"
 
 [profiles.castaway-discord-bot.secrets]

@@ -32,12 +32,13 @@ The app uses mise for task management. Available tasks:
 
 ## Roles
 
-Follow the `least-access` skill. Agents get no castaway secrets by default: fnox reads the `castaway` vault through
-Bryan's 1Password desktop app, so every secret read needs his Touch ID — treat that prompt as an admin request and
-only trigger it after saying why.
+Follow the `least-access` skill. `mise` tasks in agent shells read the `castaway` vault (Discord, Cloudflare tunnel, bot API
+token) through 1Password Connect, read-only and with no prompt. Those are production credentials: use them only through
+tasks, never print them. If a task fails with a 1Password "connection refused", Connect is down: tell Bryan.
+The apps' read-write database passwords are not in that vault.
 
 | Role | Can | How |
 |---|---|---|
-| castaway-operator | read the cluster (k3s view), read prod data | `~/.kube/config` is read-only; prod DB reads use `castaway_web_ro` / `castaway_discord_bot_ro` (passwords in infra's `infra-developer` vault) |
+| castaway-operator | read the cluster (k3s view), read prod data | `~/.kube/config` is read-only; prod DB reads use `castaway_web_ro` / `castaway_discord_bot_ro` (passwords in the `homelab` vault, through infra's `fnox.toml`) |
 | castaway-developer | operator + deploy | git push; Argo CD syncs. No direct DB writes — missing capabilities go to an admin CLI request |
-| castaway-admin | secrets, migrations by hand, DB writes | Bryan only: print the exact command and wait |
+| castaway-admin | changing secrets or loading them into the cluster, migrations by hand, DB writes | Bryan only: print the exact command and wait |
