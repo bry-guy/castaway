@@ -102,10 +102,10 @@ Secret env vars used by the bot:
 - `DISCORD_TARGET_SEVER_ID` (legacy single-guild fallback)
 - `CASTAWAY_DISCORD_PUBLIC_KEY` (loaded now for future Discord signature verification work; not currently consumed by the gateway bot)
 
-Make sure `fnox` can access 1Password through `op` by doing one of the following:
+`fnox` reads 1Password through `op`:
 
-- run `op signin`, or
-- export `OP_SERVICE_ACCOUNT_TOKEN` / `FNOX_OP_SERVICE_ACCOUNT_TOKEN`
+- in Bryan's shells, the 1Password desktop app (Touch ID), or
+- in agent shells, 1Password Connect: `mise` sets it up from the machine's token (`scripts/connect-env.sh`)
 
 Validate access from the repo root:
 

@@ -17,14 +17,16 @@ The repository root `fnox.toml` defines a shared 1Password provider:
 - provider type: `1password`
 - vault: `castaway`
 
-`fnox` resolves secrets through the 1Password CLI (`op`). For local development, use one of these approaches:
+`fnox` resolves secrets through the 1Password CLI (`op`), which uses:
 
-- sign in interactively with `op signin`, or
-- provide `OP_SERVICE_ACCOUNT_TOKEN` / `FNOX_OP_SERVICE_ACCOUNT_TOKEN`
+- in Bryan's shells, the 1Password desktop app (Touch ID), or
+- in agent shells, 1Password Connect: `mise` sets it up from the machine's token (`scripts/connect-env.sh`)
 
-Depending on how your local 1Password setup is authenticated, some `op` subcommands may behave differently for interactive accounts vs service-account access. The repo-standard smoke test is therefore `fnox check` + `fnox exec`, not raw `op` output.
+A secret that cannot be read stops the command.
 
-If you need to debug 1Password authentication specifically, `fnox provider test op` can be useful once your `op` session or service account token is configured. In practice, the most reliable day-to-day validation is `fnox check` plus a redacted `fnox exec` smoke test.
+Some `op` subcommands do not work through Connect. The repo-standard smoke test is therefore `fnox check` + `fnox exec`, not raw `op` output.
+
+If you need to debug 1Password authentication specifically, `fnox provider test op` can be useful once `op` can reach 1Password. In practice, the most reliable day-to-day validation is `fnox check` plus a redacted `fnox exec` smoke test.
 
 ## App profiles
 
