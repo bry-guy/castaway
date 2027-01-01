@@ -25,9 +25,20 @@ spec:
           restartPolicy: Never
           imagePullSecrets:
             - name: ghcr-pull
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: probst
               image: ghcr.io/bry-guy/probst
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
               args: ["season", "reconcile", "--instance", "ee0a0884-37ad-47bb-820b-cf111bec3a39"]   # the season config synced into the database
               env:
                 - name: PROBST_ALLOW_HTTP_SERVER

@@ -18,10 +18,21 @@ spec:
       imagePullSecrets:
         - name: ghcr-pull
       restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: castaway-web-migrate
           image: ghcr.io/bry-guy/castaway-web:sha-placeholder
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           command:
             - /app/castaway-web-migrate
           env:
