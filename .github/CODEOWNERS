@@ -2,4 +2,5 @@
 /.pi/ @bry-guy
 /.github/ @bry-guy
 /deploy/ @bry-guy
+/scripts/deploy.sh @bry-guy
 /apps/castaway-web/db/migrations/ @bry-guy
