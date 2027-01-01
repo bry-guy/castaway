@@ -114,9 +114,20 @@ Before deploying apps, confirm at least one target node has:
 
 ## Argo CD bootstrap for the Castaway app repo
 
-After the cluster and Argo CD exist, apply the app repo resources once.
+After the cluster and Argo CD exist, run the approved admin task `mise run castaway:argocd:apply`
+from the Castaway checkout. The AppProject is bootstrap configuration: merging alone updates the
+production overlay, not the live project's allowlist. The production migration hook needs Job
+permission even when no Job appears in the current resource list.
 
-From `~/dev/srvivor`:
+Production still tracks the `castaway` Namespace. It is the only cluster-scoped kind allowed
+during handoff. Do not remove it from the overlay or disable that permission until you have verified
+`Prune=false,Delete=false` on the live Namespace and tested the handoff away from Argo tracking.
+Deleting the namespace would also delete the app's Secrets. Once bootstrap owns it, remove the
+tracking label and the overlay resource in a coordinated change with auto-sync paused, disable
+namespace creation in both Applications, set `clusterResourceWhitelist: []`, and verify both
+Applications are healthy before resuming auto-sync.
+
+The bootstrap task applies these manifests from `~/dev/castaway`:
 
 ```bash
 KUBECONFIG="$SELFHOST_CASTAWAY_KUBECONFIG_PATH" kubectl apply -f deploy/argocd/project-castaway.yaml

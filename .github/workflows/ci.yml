@@ -38,6 +38,20 @@ jobs:
           for overlay in home-k3s home-k3s-preview; do
             kubectl kustomize "deploy/environments/$overlay" > "/tmp/$overlay-render.yaml"
           done
+      - name: Check Castaway project permissions against both overlays
+        run: |
+          yq -o=json '.spec' deploy/argocd/project-castaway.yaml > /tmp/castaway-project.json
+          yq -o=json '.' /tmp/home-k3s{,-preview}-render.yaml | jq -se --slurpfile project /tmp/castaway-project.json '
+            $project[0] as $p |
+            [.[] | select(.kind == "Namespace")] as $ns |
+            ($ns | length) == 1 and $ns[0].metadata.name == "castaway" and
+            $ns[0].metadata.annotations["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false" and
+            $p.clusterResourceWhitelist == [{group: "", kind: "Namespace"}] and
+            ([.[] | select(.kind != "Namespace")] |
+              all(.metadata.namespace == "castaway") and
+              (map({group: (.apiVersion | split("/") | if length == 1 then "" else .[0] end), kind}) | unique)
+              == ($p.namespaceResourceWhitelist | unique))
+          '
       - name: Check owned private-image contract
         run: |
           for overlay in home-k3s home-k3s-preview; do
