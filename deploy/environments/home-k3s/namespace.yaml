@@ -6,3 +6,4 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
   labels:
     app.kubernetes.io/part-of: castaway
+    pod-security.kubernetes.io/enforce: restricted
